@@ -1,5 +1,7 @@
 # 기여 및 지원
 
+[기여자 라이선스 계약 (CLA)](https://github.com/Yamato-Security/suzaku/blob/main/CONTRIBUTING.md#how-to-sign)
+
 ## 기여
 
 어떤 형태의 기여든 환영합니다.

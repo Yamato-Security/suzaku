@@ -1,5 +1,7 @@
 # योगदान और समर्थन
 
+[योगदानकर्ता लाइसेंस समझौता (CLA)](https://github.com/Yamato-Security/suzaku/blob/main/CONTRIBUTING.md#how-to-sign)
+
 ## योगदान
 
 हम किसी भी प्रकार के योगदान का स्वागत करते हैं।

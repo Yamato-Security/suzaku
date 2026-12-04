@@ -1,0 +1,55 @@
+name: Contributor license agreement
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, closed]
+  issue_comment:
+    types: [created]
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cla.yml']
+  schedule:
+    - cron: '43 3 * * *'
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: 'Pull request number (leave empty to recheck all open PRs)'
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  verify:
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request && github.event.comment.body == '/cla recheck')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      # Only execute the published checker. The PR's code and files are never checked out.
+      - name: Load the Yamato Security CLA checker and policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Yamato-Security/hayabusa
+          ref: 5d9d4b980607c4d3aaf258b65cb7e2378b0eb7ec # organization CLA v2.0
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /CLA.md
+            /.github/scripts/cla_check.py
+            /.github/cla/policy.json
+      - name: Verify contributor records for this repository
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_PR: ${{ inputs.pull_request }}
+        run: |
+          if [ -n "$REQUESTED_PR" ]; then
+            python3 .github/scripts/cla_check.py --pr "$REQUESTED_PR"
+          else
+            python3 .github/scripts/cla_check.py
+          fi
