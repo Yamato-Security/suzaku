@@ -1,5 +1,7 @@
 # Внесок та підтримка
 
+[Ліцензійна угода учасника (CLA)](https://github.com/Yamato-Security/suzaku/blob/main/CONTRIBUTING.md#how-to-sign)
+
 ## Внесок
 
 Ми будемо раді будь-якій формі внеску.

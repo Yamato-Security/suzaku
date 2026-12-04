@@ -1,5 +1,7 @@
 # 貢献とサポート
 
+[コントリビューターライセンス契約 (CLA)](https://github.com/Yamato-Security/suzaku/blob/main/CONTRIBUTING.md#how-to-sign)
+
 ## 貢献
 
 私たちは、あらゆる形での貢献を歓迎しています。
