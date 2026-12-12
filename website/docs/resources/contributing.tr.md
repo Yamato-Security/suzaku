@@ -18,9 +18,8 @@ En azından, **araçlarımızı ve kaynaklarımızı beğeniyorsanız lütfen bi
 
 ## Lisans
 
-* Suzaku [AGPLv3](https://www.gnu.org/licenses/agpl-3.0.en.html) altında yayınlanmıştır ve tüm kurallar [Detection Rule License (DRL) 1.1](https://github.com/SigmaHQ/sigma/blob/master/LICENSE.Detection.Rules.md) altında yayınlanmıştır.
-* Suzaku'yu dahili olarak, SaaS çözümlerinde, danışmanlık işlerinde vb. serbestçe kullanabilirsiniz.
-Ancak, üzerinde iyileştirmeler yaparsanız, bu iyileştirmeleri açık kaynak haline getirmenizi ve projeye geri katkıda bulunmanızı rica ederiz.
+* Suzaku [Reciprocal Public License 1.5 (RPL-1.5)](https://github.com/Yamato-Security/suzaku/blob/main/LICENSE.txt) altında yayınlanmıştır ve tüm kurallar [Detection Rule License (DRL) 1.1](https://github.com/Yamato-Security/suzaku-rules/blob/main/LICENSE) altında yayınlanmıştır.
+* RPL ticari kullanıma izin verir. Değiştirilmiş bir sürümü, şirket içi iş süreçleri için de olsa devreye alırsanız, 6. bölüm uzantılarınızın kaynak kodunu yayınlamanızı gerektirir. 1.2. bölüm, şirket içi araştırmayı ve kişisel kullanımı devreye alma tanımının dışında tutar. İyileştirmelerinizi projeye geri kazandırırsanız memnun oluruz.
 
 ## Katkıda Bulunanlar
 

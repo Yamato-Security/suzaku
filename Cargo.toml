@@ -1,8 +1,22 @@
+# SPDX-License-Identifier: RPL-1.5
+#
+# Unless explicitly acquired and licensed from Licensor under another license, the contents of
+# this file are subject to the Reciprocal Public License ("RPL") Version 1.5, or subsequent
+# versions as allowed by the RPL, and You may not copy or use this file in either source code
+# or executable form, except in compliance with the terms and conditions of the RPL.
+#
+# All software distributed under the RPL is provided strictly on an "AS IS" basis, WITHOUT
+# WARRANTY OF ANY KIND, EITHER EXPRESS OR IMPLIED, AND LICENSOR HEREBY DISCLAIMS ALL SUCH
+# WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+# PARTICULAR PURPOSE, QUIET ENJOYMENT, OR NON-INFRINGEMENT. See the RPL for specific language
+# governing rights and limitations under the RPL.
+
 [package]
 name = "suzaku"
-version = "3.0.0"
+version = "3.0.1"
 repository = "https://github.com/Yamato-Security/suzaku"
 authors = ["Yamato Security @SecurityYamato"]
+license = "RPL-1.5"
 edition = "2024"
 rust-version = "1.97.1"
 include = ["src/**/*", "LICENSE.txt", "README.md", "CHANGELOG.md"]
@@ -45,7 +59,7 @@ terminal_size = "0.4.*"
 ureq = "3"
 rayon = "1"
 tempfile = "3"
-sigma-rust = { git = "https://github.com/Yamato-Security/sigma-rust", tag = "v0.7.1" }
+sigma-rust = { git = "https://github.com/Yamato-Security/sigma-rust", tag = "v0.7.3" }
 # Parquet input support. Compression codecs cover what CloudTrail-to-Parquet
 # pipelines actually emit (Athena/Glue/Firehose): snappy, gzip, zstd, lz4.
 # flate2-zlib-rs matches the zlib-rs backend used by our own flate2 dependency.

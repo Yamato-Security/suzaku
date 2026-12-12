@@ -1,5 +1,17 @@
 # Changes
 
+## 3.0.1 [2026/12/12] - Winter Release
+
+**Bug Fixes:**
+
+- Correlation rules ignored their `group-by` fields. sigma-rust v0.7.1 read only the key `group_by`, while the rules spell it `group-by` as the Sigma specification does, so every correlation counted the matching events of all users and source IPs in each time window together. For example, three failed console logins from three different IP addresses fired "Many Failed Logins", reported with all three addresses. Correlations now count per group, such as per source IP and access key. An event without one of the `group-by` fields, such as an anonymous call without `userIdentity.accessKeyId`, is left out of that correlation. Correlation results can differ from earlier versions. (#207) (@YamatoSecurity)
+- `temporal_ordered` correlations missed a sequence when a step repeated. A time window was rejected whenever a step matched again after a later one, so `GetCallerIdentity`, `ListBuckets` and another `GetCallerIdentity` from one access key did not fire "S3 Enum After GetCallerIdentity". The steps now only have to occur in order. (#207) (@YamatoSecurity)
+
+**Other:**
+
+- Suzaku is now licensed under the [Reciprocal Public License 1.5 (RPL-1.5)](https://github.com/Yamato-Security/suzaku/blob/main/LICENSE.txt) instead of the GNU AGPLv3. The RPL permits commercial use and requires you to publish the source code of a modified version that you deploy, including for internal business operations. Internal research and personal use are not deployment. Detection rules stay under the Detection Rule License (DRL) 1.1. The release packages now include `LICENSE.txt`. (#207) (@YamatoSecurity)
+- Updated sigma-rust from v0.7.1 to v0.7.3, which contains both fixes and adds the `neq` field modifier and the `i`, `m` and `s` sub-modifiers of `re` for rule authors. Its raised minimum versions moved `anyhow`, `chrono`, `regex`, `serde` and `serde_json` to their latest patch releases in `Cargo.lock`. (#207) (@YamatoSecurity)
+
 ## 3.0.0 [2026/10/27] - Vulnpocalypse Release
 
 > **Release highlights:** Suzaku can now analyze Google Workspace Reports API logs thanks to

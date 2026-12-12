@@ -18,9 +18,8 @@ Au minimum, **si vous appréciez nos outils et nos ressources, merci de nous att
 
 ## Licence
 
-* Suzaku est publié sous licence [AGPLv3](https://www.gnu.org/licenses/agpl-3.0.en.html) et toutes les règles sont publiées sous la [Detection Rule License (DRL) 1.1](https://github.com/SigmaHQ/sigma/blob/master/LICENSE.Detection.Rules.md).
-* Vous pouvez librement utiliser Suzaku en interne, dans des solutions SaaS, pour des missions de conseil, etc.
-Cependant, si vous y apportez des améliorations, nous vous demandons de les rendre open source et de les reverser au projet.
+* Suzaku est publié sous la [Reciprocal Public License 1.5 (RPL-1.5)](https://github.com/Yamato-Security/suzaku/blob/main/LICENSE.txt) et toutes les règles sont publiées sous la [Detection Rule License (DRL) 1.1](https://github.com/Yamato-Security/suzaku-rules/blob/main/LICENSE).
+* La RPL autorise l'usage commercial. Si vous déployez une version modifiée, y compris pour les activités internes de votre entreprise, la section 6 vous oblige à publier le code source de vos extensions. La section 1.2 exclut la recherche interne et l'usage personnel de la définition du déploiement. Nous vous serions reconnaissants de reverser vos améliorations au projet.
 
 ## Contributeurs
 

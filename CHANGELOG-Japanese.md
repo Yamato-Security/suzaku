@@ -1,5 +1,17 @@
 # 変更点
 
+## 3.0.1 [2026/12/12] - Winter Release
+
+**バグ修正:**
+
+- 相関ルールが`group-by`フィールドを無視していた。sigma-rust v0.7.1は`group_by`というキーしか読まず、ルールはSigmaの仕様どおり`group-by`と書いているため、すべての相関ルールが時間枠内の全ユーザー・全送信元IPのイベントをまとめて数えていた。例えば、3つの異なるIPアドレスからのコンソールログイン失敗3件で「Many Failed Logins」が発火し、3つのアドレスすべてが表示されていた。相関ルールは送信元IPやアクセスキーなどのグループごとに数えるようになった。`group-by`のフィールドがないイベント（`userIdentity.accessKeyId`のない匿名の呼び出しなど）は、その相関ルールの対象から外れる。相関ルールの結果は以前のバージョンと異なる場合がある。 (#207) (@YamatoSecurity)
+- `temporal_ordered`の相関ルールが、手順が繰り返されると検知できなかった。後の手順の後に前の手順が再び一致すると時間枠全体が不一致とされていたため、1つのアクセスキーからの`GetCallerIdentity`、`ListBuckets`、もう一度の`GetCallerIdentity`で「S3 Enum After GetCallerIdentity」が発火しなかった。手順が順番どおりに現れれば一致するようになった。 (#207) (@YamatoSecurity)
+
+**その他:**
+
+- SuzakuのライセンスをGNU AGPLv3から[Reciprocal Public License 1.5 (RPL-1.5)](https://github.com/Yamato-Security/suzaku/blob/main/LICENSE.txt)に変更した。RPLは商用利用を認める一方、社内の業務での利用を含め、改変版をデプロイする場合は拡張部分のソースコードの公開を求める。社内での研究と個人的な利用はデプロイに当たらない。検知ルールは引き続きDetection Rule License (DRL) 1.1である。リリースパッケージに`LICENSE.txt`を同梱するようにした。 (#207) (@YamatoSecurity)
+- sigma-rustをv0.7.1からv0.7.3に更新した。上記の修正に加えて、ルール作成者向けに`neq`フィールド修飾子と`re`の`i`・`m`・`s`サブ修飾子が使えるようになった。sigma-rustが引き上げた下限バージョンに合わせて、`Cargo.lock`の`anyhow`・`chrono`・`regex`・`serde`・`serde_json`を最新のパッチリリースに更新した。 (#207) (@YamatoSecurity)
+
 ## 3.0.0 [2026/10/27] - Vulnpocalypse Release
 
 > **リリースのハイライト:** [Eric Capuano](https://github.com/ecapuano)氏（`@ecapuano`、#194）の

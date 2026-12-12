@@ -14,7 +14,7 @@
     <a href="https://github.com/Yamato-Security/suzaku/releases"><img src="https://img.shields.io/github/v/release/Yamato-Security/suzaku?color=blue&label=Stable%20Version&style=flat"/></a>
     <a href="https://github.com/Yamato-Security/suzaku/releases"><img src="https://img.shields.io/github/downloads/Yamato-Security/suzaku/total?style=flat&label=GitHub%F0%9F%A6%85Downloads&color=blue"/></a>
     <a href="https://github.com/Yamato-Security/suzaku/stargazers"><img src="https://img.shields.io/github/stars/Yamato-Security/suzaku?style=flat&label=GitHub%F0%9F%A6%85Stars"/></a>
-    <a href="https://github.com/Yamato-Security/suzaku/blob/main/LICENSE.txt"><img src="https://img.shields.io/badge/License-AGPLv3-blue.svg?style=flat"/></a>
+    <a href="https://github.com/Yamato-Security/suzaku/blob/main/LICENSE.txt"><img alt="License: RPL-1.5" src="https://img.shields.io/badge/License-RPL--1.5-blue.svg?style=flat"/></a>
     <a href="https://www.blackhat.com/us-25/arsenal/schedule/index.html#cloud-log-fast-forensics-with-yamato-securitys-suzaku-45630"><img src="https://img.shields.io/badge/Black%20Hat%20Arsenal%20USA-2025-blue"></a>
     <a href="https://twitter.com/SecurityYamato"><img src="https://img.shields.io/twitter/follow/SecurityYamato?style=social"/></a>
  </p>
@@ -44,7 +44,17 @@ Among thousands of cloud API calls, Suzaku finds the attacks in the noise and gi
 timeline with only the events you need — plus summaries of attacker activity (source IPs,
 geo-location, regions, user agents) to pivot on.
 
-## 🆕 v3.0.0 — Vulnpocalypse Release
+## 🆕 v3.0.1 — Winter Release
+
+- **Correlation rules fixed:** correlations now count per source IP, access key or user, as their
+  `group-by` fields say, instead of across every user in the log. Ordered correlations such as
+  "S3 Enum After GetCallerIdentity" also fire when a step repeats. Correlation results can differ
+  from v3.0.0. See the
+  [changelog](https://yamato-security.github.io/suzaku/resources/changelog/) for details.
+- **New license:** Suzaku is now licensed under the
+  [Reciprocal Public License 1.5 (RPL-1.5)](LICENSE.txt) instead of the GNU AGPLv3.
+
+## v3.0.0 — Vulnpocalypse Release
 
 - **Google Workspace support:** The new `gws-timeline` command analyzes Google Workspace Reports
   API logs. Thank you to [Eric Capuano (@ecapuano)](https://github.com/ecapuano) for this major
@@ -92,7 +102,8 @@ The previous single-page README is preserved unchanged:
 Contributions and bug reports are welcome — see
 [Contributing & Support](https://yamato-security.github.io/suzaku/resources/contributing/).
 [Read the contributor guide and sign the organization CLA](CONTRIBUTING.md#how-to-sign).
-Suzaku is released under the [GNU AGPLv3](LICENSE.txt) license.
+Suzaku is licensed under the [Reciprocal Public License 1.5 (RPL-1.5)](LICENSE.txt). Detection rules are
+licensed under the [Detection Rule License (DRL) 1.1](https://github.com/Yamato-Security/suzaku-rules/blob/main/LICENSE).
 
 ---
 
