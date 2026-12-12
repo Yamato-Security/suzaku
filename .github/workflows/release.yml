@@ -227,13 +227,32 @@ jobs:
         with:
           path: all-packages
           pattern: suzaku-*
-      - run: |
-          ls -lR all-packages
+      - name: Package binaries and verify executable permissions
+        shell: bash
+        run: |
           cd all-packages
-          for dir in */; do
-            cd "$dir"
-            zip -r "../${dir%/}.zip" *
-            cd ..
+          for dir in suzaku-*/; do
+            # Artifact downloads reset file modes. Restore every binary in
+            # both the per-platform ZIPs and the combined package.
+            binaries=("${dir}"suzaku-*)
+            for binary in "${binaries[@]}"; do
+              test -f "$binary"
+              chmod 755 "$binary"
+            done
+            archive="${dir%/}.zip"
+            (cd "$dir" && zip -qr "../$archive" .)
+
+            # Check the extracted files so a ZIP that loses the mode fails the job.
+            check=$(mktemp -d)
+            unzip -q "$archive" 'suzaku-*' -d "$check"
+            for binary in "${binaries[@]}"; do
+              extracted="$check/${binary##*/}"
+              if [[ ! -f "$extracted" || ! -x "$extracted" ]]; then
+                echo "::error::$archive lost execute permission for ${binary##*/}"
+                exit 1
+              fi
+            done
+            rm -r -- "$check"
           done
       - name: Upload Zip Artifacts(all-packages)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
