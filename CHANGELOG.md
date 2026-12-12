@@ -1,5 +1,13 @@
 # Changes
 
+## 3.1.1 [2026/12/12] - Winter Release
+
+**Bug Fixes:**
+
+- Updated [sigma-rust to v0.7.4](https://github.com/Yamato-Security/sigma-rust/releases/tag/v0.7.4). Correlations now use sliding windows. For example, three failed console logins from the same IP at `12:04:58`, `12:04:59` and `12:05:00` now trigger “Many Failed Logins”. Events exactly five minutes apart fall outside a five-minute window.
+- Rules with exact counts or upper limits now evaluate the whole burst. Four rapid events no longer trigger a rule that requires exactly three.
+- For rules with `generate: true`, overlapping windows can share a base event. Suzaku reports that event once in the timeline and summary while keeping both correlation alerts. (#208) (@YamatoSecurity)
+
 ## 3.1.0 [2026/12/12] - Winter Release
 
 **Bug Fixes:**

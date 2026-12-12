@@ -44,7 +44,13 @@ Among thousands of cloud API calls, Suzaku finds the attacks in the noise and gi
 timeline with only the events you need — plus summaries of attacker activity (source IPs,
 geo-location, regions, user agents) to pivot on.
 
-## 🆕 v3.1.0 — Winter Release
+## 🆕 v3.1.1 — Winter Release
+
+Correlation rules now use sliding time windows. For example, three failed console logins from
+the same IP at `12:04:58`, `12:04:59` and `12:05:00` now trigger “Many Failed Logins” even
+though the clock crossed a five-minute boundary.
+
+## v3.1.0 — Winter Release
 
 - **Correlation rules fixed:** correlations now count per source IP, access key or user, as their
   `group-by` fields say, instead of across every user in the log. Ordered correlations such as
