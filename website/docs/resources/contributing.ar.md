@@ -1,5 +1,7 @@
 # المساهمة والدعم
 
+[اتفاقية ترخيص المساهم (CLA)](https://github.com/Yamato-Security/suzaku/blob/main/CONTRIBUTING.md#how-to-sign)
+
 ## المساهمة
 
 نرحب بأي شكل من أشكال المساهمة.

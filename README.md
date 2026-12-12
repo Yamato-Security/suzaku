@@ -91,6 +91,7 @@ The previous single-page README is preserved unchanged:
 
 Contributions and bug reports are welcome — see
 [Contributing & Support](https://yamato-security.github.io/suzaku/resources/contributing/).
+[Read the contributor guide and sign the organization CLA](CONTRIBUTING.md#how-to-sign).
 Suzaku is released under the [GNU AGPLv3](LICENSE.txt) license.
 
 ---

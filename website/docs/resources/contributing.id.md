@@ -1,5 +1,7 @@
 # Kontribusi & Dukungan
 
+[Perjanjian Lisensi Kontributor (CLA)](https://github.com/Yamato-Security/suzaku/blob/main/CONTRIBUTING.md#how-to-sign)
+
 ## Kontribusi
 
 Kami akan sangat senang menerima segala bentuk kontribusi.

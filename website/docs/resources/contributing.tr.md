@@ -1,5 +1,7 @@
 # Katkıda Bulunma ve Destek
 
+[Katkıda bulunanlar için lisans sözleşmesi (CLA)](https://github.com/Yamato-Security/suzaku/blob/main/CONTRIBUTING.md#how-to-sign)
+
 ## Katkı
 
 Her türlü katkıyı memnuniyetle karşılarız.

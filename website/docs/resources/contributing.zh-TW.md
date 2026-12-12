@@ -1,5 +1,7 @@
 # 貢獻與支援
 
+[貢獻者授權協議 (CLA)](https://github.com/Yamato-Security/suzaku/blob/main/CONTRIBUTING.md#how-to-sign)
+
 ## 貢獻
 
 我們非常歡迎任何形式的貢獻。

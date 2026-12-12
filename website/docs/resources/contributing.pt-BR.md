@@ -1,5 +1,7 @@
 # Contribuição e Suporte
 
+[Contrato de licença do colaborador (CLA)](https://github.com/Yamato-Security/suzaku/blob/main/CONTRIBUTING.md#how-to-sign)
+
 ## Contribuição
 
 Adoraríamos receber qualquer forma de contribuição.

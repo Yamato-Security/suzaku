@@ -1,5 +1,7 @@
 # การมีส่วนร่วมและการสนับสนุน
 
+[ข้อตกลงอนุญาตให้ใช้สิทธิของผู้มีส่วนร่วม (CLA)](https://github.com/Yamato-Security/suzaku/blob/main/CONTRIBUTING.md#how-to-sign)
+
 ## การมีส่วนร่วม
 
 เรายินดีรับการมีส่วนร่วมในทุกรูปแบบ
