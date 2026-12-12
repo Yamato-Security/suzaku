@@ -207,9 +207,23 @@ jobs:
       - name: Download All Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: all-packages
+          path: platforms
           pattern: suzaku-*
-          merge-multiple: true
+
+      - name: Assemble one rules checkout and all platform binaries
+        shell: bash
+        run: |
+          # Extracting multiple checkouts into one directory can corrupt
+          # rules/.git/index and break update-rules in the combined ZIP.
+          cp -a platforms/suzaku-*-lin-x64-gnu all-packages
+          revision=$(git -C all-packages/rules rev-parse HEAD)
+          for dir in platforms/suzaku-*/; do
+            if [[ "$(git -C "${dir}rules" rev-parse HEAD)" != "$revision" ]]; then
+              echo "::error::${dir} uses a different rules revision"
+              exit 1
+            fi
+            cp "${dir}"suzaku-* all-packages/
+          done
 
       - name: Upload Artifacts(all-platforms)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -227,7 +241,7 @@ jobs:
         with:
           path: all-packages
           pattern: suzaku-*
-      - name: Package binaries and verify executable permissions
+      - name: Verify executable permissions and rules in each release ZIP
         shell: bash
         run: |
           cd all-packages
@@ -244,7 +258,8 @@ jobs:
 
             # Check the extracted files so a ZIP that loses the mode fails the job.
             check=$(mktemp -d)
-            unzip -q "$archive" 'suzaku-*' -d "$check"
+            unzip -q "$archive" 'suzaku-*' 'rules/*' -d "$check"
+            git -C "$check/rules" fsck --full --no-dangling
             for binary in "${binaries[@]}"; do
               extracted="$check/${binary##*/}"
               if [[ ! -f "$extracted" || ! -x "$extracted" ]]; then
