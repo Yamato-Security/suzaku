@@ -31,7 +31,7 @@ use serde_json::Value;
 use sigma_rust::{
     CorrelationEngine, Rule, SigmaCorrelationRule, TimestampedEvent, parse_rules_from_yaml,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use terminal_size::{Width, terminal_size};
 
 pub fn make_timeline(options: &TimelineOptions, common_opt: &CommonOptions, log: LogSource) {
@@ -244,12 +244,18 @@ fn process_correlation_events(
     let results = correlation_engine.process_events(matched_correlation);
     match results {
         Ok(results) => {
+            // Overlapping windows can reference the same base hit. Use the identity
+            // of the borrowed hit so distinct input records with equal fields survive.
+            let mut generated = HashSet::new();
             for res in results.iter() {
                 let rule = res.rule;
                 if res.matched {
-                    for event in &res.events {
-                        let generate = rule.correlation.generate.unwrap_or(false);
+                    let generate = rule.correlation.generate.unwrap_or(false);
+                    for &event in &res.events {
                         if generate {
+                            if !generated.insert(std::ptr::from_ref(event)) {
+                                continue;
+                            }
                             write_record(&event.event, &Value::Null, Some(event.rule), context);
                         }
                         // `event_with_hits` is not touched here: these events were already
@@ -329,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn cloudtrail_correlation_crosses_midnight_but_expires_at_five_minutes() {
+    fn cloudtrail_sliding_windows_keep_each_generated_login_once() {
         use crate::core::timeline_writer::Writers;
 
         let (correlations, bases) = parse_rules_from_yaml(
@@ -341,8 +347,10 @@ correlation:
   group-by: [sourceIPAddress]
   timespan: 5m
   condition: {gte: 2}
+  generate: true
 ---
 title: Login
+level: low
 logsource: {product: aws, service: cloudtrail}
 detection:
   selection: {eventName: ConsoleLogin}
@@ -359,10 +367,13 @@ detection:
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("logins.json");
-        // One IP has hits a second apart across UTC midnight. The other spans exactly 5m.
+        // The first IP has two overlapping windows sharing the 23:59:59 hit. The
+        // identical midnight rows are distinct inputs. The second IP spans exactly 5m.
         std::fs::write(
             &path,
             r#"{"Records":[
+                {"eventTime":"2026-12-11T23:55:00Z","eventName":"ConsoleLogin","sourceIPAddress":"192.0.2.1"},
+                {"eventTime":"2026-12-12T00:00:00Z","eventName":"ConsoleLogin","sourceIPAddress":"192.0.2.1"},
                 {"eventTime":"2026-12-12T00:00:00Z","eventName":"ConsoleLogin","sourceIPAddress":"192.0.2.1"},
                 {"eventTime":"2026-12-11T23:59:59Z","eventName":"ConsoleLogin","sourceIPAddress":"192.0.2.1"},
                 {"eventTime":"2026-12-11T23:58:00Z","eventName":"ConsoleLogin","sourceIPAddress":"192.0.2.2"},
@@ -387,22 +398,27 @@ detection:
             &LogSource::Aws,
         )
         .unwrap();
-        assert_eq!(hits.len(), 4);
+        assert_eq!(hits.len(), 6);
         assert!(!process_correlation_events(
             &mut context,
             &mut summary,
             &mut hits,
             &engine
         ));
-        assert_eq!(summary.level_with_hits["high"]["Repeated login"], 1);
+        assert_eq!(summary.level_with_hits["high"]["Repeated login"], 2);
+        assert_eq!(summary.level_with_hits["low"]["Login"], 4);
+        assert_eq!(summary.event_with_hits, 6);
         assert_eq!(
             summary.dates_with_hits["high"],
-            HashMap::from([("2026-12-12".into(), 1)])
+            HashMap::from([("2026-12-11".into(), 1), ("2026-12-12".into(), 1)])
         );
+        summary.timestamps.sort_unstable();
         assert_eq!(
             summary.timestamps,
             [
+                utc("2026-12-11T23:55:00Z").timestamp(),
                 utc("2026-12-11T23:59:59Z").timestamp(),
+                utc("2026-12-12T00:00:00Z").timestamp(),
                 utc("2026-12-12T00:00:00Z").timestamp()
             ]
         );
