@@ -3,7 +3,7 @@
 !!! info
     This page mirrors the project [`CHANGELOG.md`](https://github.com/Yamato-Security/suzaku/blob/main/CHANGELOG.md). See the [Releases page](https://github.com/Yamato-Security/suzaku/releases) for downloads.
 
-## 3.0.1 [2026/12/12] - Winter Release
+## 3.1.0 [2026/12/12] - Winter Release
 
 **Bug Fixes:**
 
@@ -13,7 +13,8 @@
 **Other:**
 
 - Suzaku is now licensed under the [Reciprocal Public License 1.5 (RPL-1.5)](https://github.com/Yamato-Security/suzaku/blob/main/LICENSE.txt) instead of the GNU AGPLv3. The RPL permits commercial use and requires you to publish the source code of a modified version that you deploy, including for internal business operations. Internal research and personal use are not deployment. Detection rules stay under the Detection Rule License (DRL) 1.1. The release packages now include `LICENSE.txt`. (#207) (@YamatoSecurity)
-- Updated sigma-rust from v0.7.1 to v0.7.3, which contains both fixes and adds the `neq` field modifier and the `i`, `m` and `s` sub-modifiers of `re` for rule authors. Its raised minimum versions moved `anyhow`, `chrono`, `regex`, `serde` and `serde_json` to their latest patch releases in `Cargo.lock`. (#207) (@YamatoSecurity)
+- Updated sigma-rust from v0.7.1 to v0.7.3, which contains both fixes and adds the `neq` field modifier and the `i`, `m` and `s` sub-modifiers of `re` for rule authors. (#207) (@YamatoSecurity)
+- Refreshed `Cargo.lock` for the release: 90 packages moved to their latest versions compatible with the declared MSRV (`rust-version = "1.97.1"`), including `sigma-rust` 0.7.1 → 0.7.3, `clap` 4.6.7 → 4.6.10, `zip` 9.1.2 → 9.9.0, `rustls` 0.23.46 → 0.23.49, `arrow` 58.4.1 → 58.4.2, `parquet` 59.3.2 → 59.3.3, `openssl` 0.10.81 → 0.10.82, and `serde_json`, `chrono` and `regex`. `ureq` stays at 3.5.0: 3.6 replaces its TLS backend `ring` with `aws-lc-rs`, which needs CMake in the musl cross builds and is untested on the 32-bit and ARM Windows release targets. `comfy-table` stays at 7.1.4 because `arrow` 58, used by `duckdb`, requires it. `duckdb` 1.2, `maxminddb` 0.33 and `parquet` 60 need new version requirements in `Cargo.toml`. (#207) (@YamatoSecurity)
 
 ## 3.0.0 [2026/10/27] - Vulnpocalypse Release
 

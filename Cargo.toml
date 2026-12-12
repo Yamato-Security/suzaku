@@ -13,7 +13,7 @@
 
 [package]
 name = "suzaku"
-version = "3.0.1"
+version = "3.1.0"
 repository = "https://github.com/Yamato-Security/suzaku"
 authors = ["Yamato Security @SecurityYamato"]
 license = "RPL-1.5"

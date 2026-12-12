@@ -1,6 +1,6 @@
 # 変更点
 
-## 3.0.1 [2026/12/12] - Winter Release
+## 3.1.0 [2026/12/12] - Winter Release
 
 **バグ修正:**
 
@@ -10,7 +10,8 @@
 **その他:**
 
 - SuzakuのライセンスをGNU AGPLv3から[Reciprocal Public License 1.5 (RPL-1.5)](https://github.com/Yamato-Security/suzaku/blob/main/LICENSE.txt)に変更した。RPLは商用利用を認める一方、社内の業務での利用を含め、改変版をデプロイする場合は拡張部分のソースコードの公開を求める。社内での研究と個人的な利用はデプロイに当たらない。検知ルールは引き続きDetection Rule License (DRL) 1.1である。リリースパッケージに`LICENSE.txt`を同梱するようにした。 (#207) (@YamatoSecurity)
-- sigma-rustをv0.7.1からv0.7.3に更新した。上記の修正に加えて、ルール作成者向けに`neq`フィールド修飾子と`re`の`i`・`m`・`s`サブ修飾子が使えるようになった。sigma-rustが引き上げた下限バージョンに合わせて、`Cargo.lock`の`anyhow`・`chrono`・`regex`・`serde`・`serde_json`を最新のパッチリリースに更新した。 (#207) (@YamatoSecurity)
+- sigma-rustをv0.7.1からv0.7.3に更新した。上記の修正に加えて、ルール作成者向けに`neq`フィールド修飾子と`re`の`i`・`m`・`s`サブ修飾子が使えるようになった。 (#207) (@YamatoSecurity)
+- リリースに向けて`Cargo.lock`を更新した。宣言されているMSRV（`rust-version = "1.97.1"`）と互換性のある最新バージョンへ90パッケージを更新した。主なものは`sigma-rust` 0.7.1 → 0.7.3、`clap` 4.6.7 → 4.6.10、`zip` 9.1.2 → 9.9.0、`rustls` 0.23.46 → 0.23.49、`arrow` 58.4.1 → 58.4.2、`parquet` 59.3.2 → 59.3.3、`openssl` 0.10.81 → 0.10.82、および`serde_json`・`chrono`・`regex`である。`ureq`は3.5.0のままとした。3.6はTLSバックエンドを`ring`から`aws-lc-rs`に変更しており、muslのクロスビルドにCMakeが必要で、32ビット版とARM版のWindowsリリースターゲットでは未検証であるため。`comfy-table`は、`duckdb`が使う`arrow` 58が要求するため7.1.4のままである。`duckdb` 1.2、`maxminddb` 0.33、`parquet` 60への更新には`Cargo.toml`のバージョン指定の変更が必要である。 (#207) (@YamatoSecurity)
 
 ## 3.0.0 [2026/10/27] - Vulnpocalypse Release
 

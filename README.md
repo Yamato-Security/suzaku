@@ -44,7 +44,7 @@ Among thousands of cloud API calls, Suzaku finds the attacks in the noise and gi
 timeline with only the events you need — plus summaries of attacker activity (source IPs,
 geo-location, regions, user agents) to pivot on.
 
-## 🆕 v3.0.1 — Winter Release
+## 🆕 v3.1.0 — Winter Release
 
 - **Correlation rules fixed:** correlations now count per source IP, access key or user, as their
   `group-by` fields say, instead of across every user in the log. Ordered correlations such as
