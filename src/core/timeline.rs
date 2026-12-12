@@ -328,6 +328,86 @@ mod tests {
         }
     }
 
+    #[test]
+    fn cloudtrail_correlation_crosses_midnight_but_expires_at_five_minutes() {
+        use crate::core::timeline_writer::Writers;
+
+        let (correlations, bases) = parse_rules_from_yaml(
+            r#"title: Repeated login
+level: high
+correlation:
+  type: event_count
+  rules: [Login]
+  group-by: [sourceIPAddress]
+  timespan: 5m
+  condition: {gte: 2}
+---
+title: Login
+logsource: {product: aws, service: cloudtrail}
+detection:
+  selection: {eventName: ConsoleLogin}
+  condition: selection"#,
+        )
+        .unwrap();
+        let mut engine = CorrelationEngine::new();
+        for (name, rule) in bases {
+            engine.add_base_rule(name, rule);
+        }
+        for rule in correlations {
+            engine.add_correlation_rule(rule);
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logins.json");
+        // One IP has hits a second apart across UTC midnight. The other spans exactly 5m.
+        std::fs::write(
+            &path,
+            r#"{"Records":[
+                {"eventTime":"2026-12-12T00:00:00Z","eventName":"ConsoleLogin","sourceIPAddress":"192.0.2.1"},
+                {"eventTime":"2026-12-11T23:59:59Z","eventName":"ConsoleLogin","sourceIPAddress":"192.0.2.1"},
+                {"eventTime":"2026-12-11T23:58:00Z","eventName":"ConsoleLogin","sourceIPAddress":"192.0.2.2"},
+                {"eventTime":"2026-12-12T00:03:00Z","eventName":"ConsoleLogin","sourceIPAddress":"192.0.2.2"}
+            ]}"#,
+        )
+        .unwrap();
+        let mut geo = None;
+        let profile = load_profile(&LogSource::Aws, &geo, false);
+        let config = OutputConfig::new(true, false, false, false);
+        let mut context = OutputContext::new(&profile, &mut geo, &config, Writers::new(), &[]);
+        let mut summary = DetectionSummary::default();
+        let mut hits = Vec::new();
+        scan_file(
+            &path,
+            &mut context,
+            &mut summary,
+            &TimelineOptions::default(),
+            &vec![],
+            &mut hits,
+            &engine,
+            &LogSource::Aws,
+        )
+        .unwrap();
+        assert_eq!(hits.len(), 4);
+        assert!(!process_correlation_events(
+            &mut context,
+            &mut summary,
+            &mut hits,
+            &engine
+        ));
+        assert_eq!(summary.level_with_hits["high"]["Repeated login"], 1);
+        assert_eq!(
+            summary.dates_with_hits["high"],
+            HashMap::from([("2026-12-12".into(), 1)])
+        );
+        assert_eq!(
+            summary.timestamps,
+            [
+                utc("2026-12-11T23:59:59Z").timestamp(),
+                utc("2026-12-12T00:00:00Z").timestamp()
+            ]
+        );
+    }
+
     // A correlation whose members straddle midnight UTC counts on the day of its latest member,
     // the same instant its row shows — not on whichever member the scan reached last.
     #[test]
