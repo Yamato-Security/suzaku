@@ -18,9 +18,8 @@ Pull request การสร้างกฎ และตัวอย่างล
 
 ## ใบอนุญาต
 
-* Suzaku เผยแพร่ภายใต้ [AGPLv3](https://www.gnu.org/licenses/agpl-3.0.en.html) และกฎทั้งหมดเผยแพร่ภายใต้ [Detection Rule License (DRL) 1.1](https://github.com/SigmaHQ/sigma/blob/master/LICENSE.Detection.Rules.md)
-* คุณสามารถใช้ Suzaku ได้อย่างอิสระภายในองค์กร โซลูชัน SaaS งานที่ปรึกษา ฯลฯ
-อย่างไรก็ตาม หากคุณปรับปรุงมัน เราขอให้คุณเปิดเผยซอร์สโค้ดของการปรับปรุงเหล่านั้นและตอบแทนกลับสู่โปรเจกต์
+* Suzaku เผยแพร่ภายใต้ [Reciprocal Public License 1.5 (RPL-1.5)](https://github.com/Yamato-Security/suzaku/blob/main/LICENSE.txt) และกฎทั้งหมดเผยแพร่ภายใต้ [Detection Rule License (DRL) 1.1](https://github.com/Yamato-Security/suzaku-rules/blob/main/LICENSE)
+* RPL อนุญาตให้ใช้งานเชิงพาณิชย์ หากคุณนำเวอร์ชันที่แก้ไขไปใช้งานจริง (deploy) รวมถึงการใช้ในการดำเนินธุรกิจภายในองค์กร มาตรา 6 กำหนดให้คุณต้องเผยแพร่ซอร์สโค้ดของส่วนขยายของคุณ มาตรา 1.2 ไม่นับการวิจัยภายในและการใช้งานส่วนตัวเป็นการนำไปใช้งานจริง เราจะขอบคุณมากหากคุณส่งการปรับปรุงกลับมายังโปรเจกต์
 
 ## ผู้มีส่วนร่วม
 

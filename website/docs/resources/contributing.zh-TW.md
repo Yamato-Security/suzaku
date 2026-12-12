@@ -18,9 +18,8 @@ Pull request、規則建立與範例日誌是最棒的貢獻，但功能請求�
 
 ## 授權
 
-* Suzaku 以 [AGPLv3](https://www.gnu.org/licenses/agpl-3.0.en.html) 授權發布，所有規則則以 [Detection Rule License (DRL) 1.1](https://github.com/SigmaHQ/sigma/blob/master/LICENSE.Detection.Rules.md) 授權發布。
-* 您可以自由地在內部、SaaS 解決方案、顧問工作等場合使用 Suzaku。
-然而，如果您對其進行了改進，我們請求您將這些改進開源並回饋給專案。
+* Suzaku 以 [Reciprocal Public License 1.5 (RPL-1.5)](https://github.com/Yamato-Security/suzaku/blob/main/LICENSE.txt) 授權發布，所有規則則以 [Detection Rule License (DRL) 1.1](https://github.com/Yamato-Security/suzaku-rules/blob/main/LICENSE) 授權發布。
+* RPL 允許商業使用。若您部署修改過的版本（包括用於內部業務營運），依第 6 條須公開您擴充部分的原始碼。第 1.2 條將內部研究與個人使用排除在部署的定義之外。若您願意將改進回饋給專案，我們將非常感謝。
 
 ## 貢獻者
 

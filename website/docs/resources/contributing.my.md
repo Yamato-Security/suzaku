@@ -18,9 +18,8 @@ Pull request များ၊ rule ဖန်တီးခြင်းနှင့�
 
 ## လိုင်စင်
 
-* Suzaku ကို [AGPLv3](https://www.gnu.org/licenses/agpl-3.0.en.html) အောက်တွင် ထုတ်ဝေထားပြီး rule အားလုံးကို [Detection Rule License (DRL) 1.1](https://github.com/SigmaHQ/sigma/blob/master/LICENSE.Detection.Rules.md) အောက်တွင် ထုတ်ဝေထားသည်။
-* သင်သည် Suzaku ကို အတွင်းပိုင်း၊ SaaS solution များ၊ consulting လုပ်ငန်းများ စသည်တို့အတွက် လွတ်လပ်စွာ အသုံးပြုနိုင်သည်။
-သို့သော်လည်း၊ သင်သည် ၎င်းအား တိုးတက်ကောင်းမွန်အောင် ပြုလုပ်ပါက၊ ထိုတိုးတက်မှုများကို open-source ပြုလုပ်၍ project သို့ ပြန်လည်ပေးအပ်ရန် ကျွန်ုပ်တို့ တောင်းဆိုပါသည်။
+* Suzaku ကို [Reciprocal Public License 1.5 (RPL-1.5)](https://github.com/Yamato-Security/suzaku/blob/main/LICENSE.txt) အောက်တွင် ထုတ်ဝေထားပြီး rule အားလုံးကို [Detection Rule License (DRL) 1.1](https://github.com/Yamato-Security/suzaku-rules/blob/main/LICENSE) အောက်တွင် ထုတ်ဝေထားသည်။
+* RPL သည် စီးပွားဖြစ် အသုံးပြုခြင်းကို ခွင့်ပြုသည်။ ပြင်ဆင်ထားသော version ကို အဖွဲ့အစည်းအတွင်း လုပ်ငန်းဆောင်ရွက်မှုများအတွက်ပါ deploy လုပ်ပါက ပုဒ်မ 6 အရ သင်၏ extension များ၏ source code ကို ထုတ်ပြန်ရမည်။ ပုဒ်မ 1.2 သည် အတွင်းပိုင်း သုတေသနနှင့် ကိုယ်ပိုင်အသုံးပြုမှုကို deploy ၏ အဓိပ္ပာယ်မှ ချန်လှပ်ထားသည်။ သင်၏ တိုးတက်မှုများကို project သို့ ပြန်လည်ပေးအပ်ပါက ကျေးဇူးတင်ပါမည်။
 
 ## ပံ့ပိုးကူညီသူများ
 
