@@ -18,11 +18,11 @@ use crate::core::duckdb_out::{
 };
 use crate::core::errorlog::{log_error, log_warn};
 use crate::core::log_source::LogSource;
-use crate::core::scan::{load_aws_events_from_file, process_events_from_dir};
-use crate::core::timeline_writer::resolve_output_targets;
+use crate::core::scan::{process_events_from_dir, read_input_file};
+use crate::core::timeline_writer::checked_output_targets;
 use crate::core::util::{
-    error_msg, fatal_error, get_writer, output_path_info, p, report_unreadable_input,
-    sanitize_csv_field, upsert_count_entry,
+    error_msg, fatal_error, get_writer, output_path_info, p, sanitize_csv_field,
+    upsert_count_entry, write_json_records,
 };
 use crate::option::cli::{InputOption, OutputFormat};
 use crate::option::geoip::GeoIPSearch;
@@ -36,7 +36,7 @@ use serde_json::Value;
 use sigma_rust::{Event, event_from_json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
@@ -443,13 +443,7 @@ pub fn aws_summary(
             log_error(&format!("Failed to scan directory {}: {e}", d.display()));
         }
     } else if let Some(f) = file {
-        match load_aws_events_from_file(f) {
-            Ok(events) => summary_func(&events),
-            Err(e) => {
-                report_unreadable_input(no_color, f, &e);
-                return;
-            }
-        }
+        summary_func(&read_input_file(f, &LogSource::Aws, no_color));
     } else {
         return;
     }
@@ -462,7 +456,8 @@ pub fn aws_summary(
         output_types,
         clobber,
         geo_ip.is_some(),
-    );
+    )
+    .unwrap_or_else(|e| fatal_error(no_color, &e));
     if !user_data.is_empty() {
         print_name_keyed_note(no_color, name_keyed_events, name_keyed_principals.len());
     }
@@ -485,15 +480,15 @@ fn output_summary(
     // value itself — so it only reaches suzaku_meta, where it tells a consumer that those values
     // carry an "(ASN, city, country)" suffix.
     geo_enabled: bool,
-) {
+) -> Result<(), String> {
     if user_data.is_empty() {
         error_msg(no_color, "No events found.");
-        return;
+        return Ok(());
     }
 
     // One <base>.<ext> per requested format, deduped — the same resolution the
     // timeline commands use, so -o/-t behave identically across the tool.
-    let targets = resolve_output_targets(output, output_types);
+    let targets = checked_output_targets(output, output_types, clobber)?;
     let path_for = |format: OutputFormat| -> Option<PathBuf> {
         targets
             .iter()
@@ -504,22 +499,6 @@ fn output_summary(
     let json_path = path_for(OutputFormat::Json);
     let jsonl_path = path_for(OutputFormat::Jsonl);
     let duckdb_path = path_for(OutputFormat::Duckdb);
-
-    if !clobber
-        && let Some(path) = targets
-            .iter()
-            .map(|(_, path)| path)
-            .find(|path| path.exists())
-    {
-        error_msg(
-            no_color,
-            &format!(
-                "The file {} already exists. Use --clobber to overwrite.",
-                path.display()
-            ),
-        );
-        return;
-    }
 
     let mut output_paths: Vec<PathBuf> = Vec::new();
 
@@ -547,8 +526,7 @@ fn output_summary(
             format!("| {msg} {total}")
         };
 
-        let mut csv_wtr =
-            get_writer(&Some(csv_path.clone())).unwrap_or_else(|e| fatal_error(no_color, &e));
+        let mut csv_wtr = get_writer(&Some(csv_path.clone()), clobber)?;
         let csv_header = vec![
             "UserARN",
             "NumOfEvents",
@@ -564,7 +542,8 @@ fn output_summary(
             "UserAccessKeyIDs",
             "UserAgents",
         ];
-        csv_wtr.write_record(&csv_header).unwrap();
+        let write_error = |e| format!("Cannot write to output file {}: {e}", csv_path.display());
+        csv_wtr.write_record(&csv_header).map_err(write_error)?;
 
         let mut sorted_user_data: Vec<_> = user_data.iter().collect();
         sorted_user_data.sort_by_key(|b| std::cmp::Reverse(b.1.num_of_events));
@@ -637,55 +616,37 @@ fn output_summary(
                 sanitize_csv_field(&access_key_ids),
                 sanitize_csv_field(&user_agents),
             ];
-            csv_wtr.write_record(&sanitized).unwrap();
+            csv_wtr.write_record(&sanitized).map_err(write_error)?;
         }
-        csv_wtr.flush().unwrap();
+        csv_wtr.flush().map_err(|e| write_error(e.into()))?;
         output_paths.push(csv_path);
     }
 
     // --- JSON 出力 ---
     if let Some(json_path) = json_path {
         let records = build_json_records(user_data, *hide_descriptions);
-        let file = File::create(&json_path).unwrap_or_else(|e| {
-            fatal_error(
-                no_color,
-                &format!("Cannot write to output file {}: {e}", json_path.display()),
-            )
-        });
-        let mut writer = BufWriter::new(file);
-        serde_json::to_writer_pretty(&mut writer, &records).unwrap();
-        writer.flush().unwrap();
+        write_json_records(&json_path, &records, false, clobber)?;
         output_paths.push(json_path);
     }
 
     // --- JSONL 出力 ---
     if let Some(jsonl_path) = jsonl_path {
         let records = build_json_records(user_data, *hide_descriptions);
-        let file = File::create(&jsonl_path).unwrap_or_else(|e| {
-            fatal_error(
-                no_color,
-                &format!("Cannot write to output file {}: {e}", jsonl_path.display()),
-            )
-        });
-        let mut writer = BufWriter::new(file);
-        for record in &records {
-            let line = serde_json::to_string(record).unwrap();
-            writeln!(writer, "{}", line).unwrap();
-        }
-        writer.flush().unwrap();
+        write_json_records(&jsonl_path, &records, true, clobber)?;
         output_paths.push(jsonl_path);
     }
 
     // --- DuckDB 出力 ---
     if let Some(duckdb_path) = duckdb_path {
         let records = build_json_records(user_data, *hide_descriptions);
-        match write_duckdb_summary(&duckdb_path, &records, geo_enabled) {
-            Ok(()) => output_paths.push(duckdb_path),
-            Err(e) => fatal_error(no_color, &e),
-        }
+        duckdb_out::export(&duckdb_path, clobber, |path| {
+            write_duckdb_summary(path, &records, geo_enabled)
+        })?;
+        output_paths.push(duckdb_path);
     }
 
     output_path_info(no_color, output_paths.as_slice(), true);
+    Ok(())
 }
 
 /// Split `"RunInstances (ec2.amazonaws.com)"` into its action and its service.
@@ -1349,7 +1310,8 @@ mod tests {
             &[OutputFormat::Csv],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         assert!(tmp.path().join("result.csv").exists());
         assert!(!tmp.path().join("result.json").exists());
@@ -1373,7 +1335,8 @@ mod tests {
             &[OutputFormat::Json],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         assert!(!tmp.path().join("result.csv").exists());
         assert!(tmp.path().join("result.json").exists());
@@ -1397,7 +1360,8 @@ mod tests {
             &[OutputFormat::Jsonl],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         assert!(!tmp.path().join("result.csv").exists());
         assert!(!tmp.path().join("result.json").exists());
@@ -1421,7 +1385,8 @@ mod tests {
             &[OutputFormat::Csv, OutputFormat::Json],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         assert!(tmp.path().join("result.csv").exists());
         assert!(tmp.path().join("result.json").exists());
@@ -1445,7 +1410,8 @@ mod tests {
             &[OutputFormat::Csv, OutputFormat::Jsonl],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         assert!(tmp.path().join("result.csv").exists());
         assert!(!tmp.path().join("result.json").exists());
@@ -1472,7 +1438,8 @@ mod tests {
             &[OutputFormat::Json],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         let content = std::fs::read_to_string(tmp.path().join("result.json")).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&content).unwrap();
@@ -1500,7 +1467,8 @@ mod tests {
             &[OutputFormat::Jsonl],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         let content = std::fs::read_to_string(tmp.path().join("result.jsonl")).unwrap();
         let lines: Vec<&str> = content.lines().collect();
@@ -1531,7 +1499,8 @@ mod tests {
             &[OutputFormat::Json],
             false,
             false,
-        );
+        )
+        .unwrap_err();
 
         // 上書きされていないこと
         let content = std::fs::read_to_string(&json_path).unwrap();
@@ -1559,7 +1528,8 @@ mod tests {
             &[OutputFormat::Csv, OutputFormat::Json],
             false,
             false,
-        );
+        )
+        .unwrap_err();
 
         assert_eq!(std::fs::read_to_string(&json_path).unwrap(), "original");
         assert!(!csv_path.exists());
@@ -1585,7 +1555,8 @@ mod tests {
             &[OutputFormat::Json],
             true,
             false,
-        );
+        )
+        .unwrap();
 
         let content = std::fs::read_to_string(&json_path).unwrap();
         assert_ne!(content, "original");
@@ -1613,7 +1584,8 @@ mod tests {
             &[OutputFormat::Duckdb],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         assert!(duckdb_path.exists(), "the .duckdb database must be written");
         let conn = Connection::open(&duckdb_path).unwrap();
@@ -1673,7 +1645,8 @@ mod tests {
             &[OutputFormat::Duckdb],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         // The two outputs are built from the same records, so a mismatch means
         // the relational fan-out dropped or duplicated something.
@@ -1732,7 +1705,8 @@ mod tests {
             &[OutputFormat::Duckdb],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         let conn = Connection::open(tmp.path().join("result.duckdb")).unwrap();
         // `Category` is gone; asking "which abused calls succeeded" is now a plain conjunction.
@@ -1810,7 +1784,8 @@ mod tests {
             &[OutputFormat::Duckdb],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         let conn = Connection::open(tmp.path().join("result.duckdb")).unwrap();
         let (types, kind): (String, String) = conn
@@ -1845,7 +1820,8 @@ mod tests {
             &[OutputFormat::Duckdb],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         let conn = Connection::open(tmp.path().join("result.duckdb")).unwrap();
         let (schema_version, command, rows): (i32, String, i64) = conn
@@ -1888,7 +1864,8 @@ mod tests {
             &[OutputFormat::Csv, OutputFormat::Json, OutputFormat::Duckdb],
             false,
             false,
-        );
+        )
+        .unwrap();
 
         for extension in ["csv", "json", "duckdb"] {
             assert!(

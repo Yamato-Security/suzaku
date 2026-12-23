@@ -23,7 +23,7 @@ use clap::{CommandFactory, Parser};
 use cmd::update::start_update_rules;
 use core::color::SuzakuColor::{Green, Orange};
 use core::errorlog;
-use core::timeline_writer::resolve_output_paths;
+use core::timeline_writer::checked_output_targets;
 use core::util::{check_path_exists, error_msg, p, set_rayon_threat_number};
 use libmimalloc_sys::mi_stats_print_out;
 use mimalloc::MiMalloc;
@@ -331,31 +331,13 @@ fn validate_output_paths(
     clobber: bool,
     no_color: bool,
 ) -> bool {
-    if clobber {
-        return true;
+    match checked_output_targets(output, output_types, clobber) {
+        Ok(_) => true,
+        Err(e) => {
+            error_msg(no_color, &e);
+            false
+        }
     }
-    // Check every file the selected formats would actually write (e.g. <base>.csv,
-    // <base>.duckdb), not just the literal -o value, so we never overwrite an existing
-    // output — including a DuckDB database — without -C.
-    let existing: Vec<_> = resolve_output_paths(output, output_types)
-        .into_iter()
-        .filter(|path| path.exists())
-        .collect();
-    if existing.is_empty() {
-        return true;
-    }
-    let names = existing
-        .iter()
-        .map(|path| path.display().to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
-    error_msg(
-        no_color,
-        &format!(
-            "The output file already exists: {names}. Please specify a different filename or add the -C, --clobber option to overwrite."
-        ),
-    );
-    false
 }
 
 fn validate_min_level(min_level: &str, no_color: bool) -> bool {

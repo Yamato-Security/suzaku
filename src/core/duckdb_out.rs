@@ -32,6 +32,28 @@ use chrono::Local;
 use duckdb::{Connection, params};
 use std::path::Path;
 
+/// Open an existing database only for an explicit --clobber. DuckDB opens a
+/// path by name and can replace tables, so a check before building an aggregate
+/// export is insufficient. Close the new database and publish it exclusively.
+pub fn export(
+    path: &Path,
+    clobber: bool,
+    write: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    if clobber {
+        return write(path);
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let dir = tempfile::tempdir_in(parent)
+        .map_err(|e| format!("Cannot stage output file {}: {e}", path.display()))?;
+    let staged = dir.path().join("export.duckdb");
+    write(&staged)?;
+    tempfile::TempPath::try_from_path(staged)
+        .map_err(|e| format!("Cannot stage output file {}: {e}", path.display()))?
+        .persist_noclobber(path)
+        .map_err(|e| format!("Cannot save output file {}: {}", path.display(), e.error))
+}
+
 /// Version of the DuckDB layout Suzaku writes, published as `suzaku_meta.schema_version`.
 ///
 /// Bump this on any change a consumer must adapt to (a renamed, retyped or dropped column). A
@@ -372,6 +394,21 @@ pub fn count_rows(conn: &Connection, table: &str) -> Result<i64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_preserves_a_database_created_while_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("result.duckdb");
+        let err = export(&dest, false, |staged| {
+            std::fs::write(staged, "pending").unwrap();
+            std::fs::write(&dest, "other result").unwrap();
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(err.contains("result.duckdb"), "{err}");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "other result");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     fn scalar(conn: &Connection, sql: &str) -> String {
         conn.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap()
