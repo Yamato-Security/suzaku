@@ -145,6 +145,11 @@ pub(crate) fn parse_offset(offset: &str) -> Option<Duration> {
     let unit = chars.next_back()?; // None => empty input, no panic
     let num = chars.as_str(); // everything before the unit character
     let n: i64 = num.parse().ok()?;
+    // A zero or negative offset puts the `now - duration` cutoff at or after the present, so
+    // every past event would be dropped and the scan would silently come back empty.
+    if n <= 0 {
+        return None;
+    }
     // Use checked multiplication and chrono's non-panicking `try_*` constructors so a huge
     // numeric offset (e.g. `9223372036854775807y`) is rejected as `None` instead of panicking
     // with "attempt to multiply with overflow" / an out-of-range `Duration`.
@@ -410,6 +415,13 @@ mod tests {
         assert_eq!(parse_offset("30あ"), None);
         assert_eq!(parse_offset("30x"), None);
         assert_eq!(parse_offset("d"), None); // no number
+    }
+
+    #[test]
+    fn parse_offset_rejects_zero_and_negative() {
+        for offset in ["0d", "0h", "-0m", "-5d", "-1y"] {
+            assert_eq!(parse_offset(offset), None, "{offset}");
+        }
     }
 
     #[test]

@@ -3,6 +3,14 @@
 !!! info "情報"
     このページはプロジェクトの [`CHANGELOG.md`](https://github.com/Yamato-Security/suzaku/blob/main/CHANGELOG-Japanese.md) を反映したものです。ダウンロードは [リリースページ](https://github.com/Yamato-Security/suzaku/releases) をご覧ください。
 
+## 未リリース
+
+**バグ修正:**
+
+- 入力ファイルやルールディレクトリが存在しない場合など、オプションのエラーで何も実行しなかったときも終了コードが0だったため、`suzaku ... && next-step` の後続の処理が実行されていた。このような場合は終了コード1を返すようにした。また、`aws-ct-metrics` と `aws-ct-summary` も、他のコマンドと同様に、出力ファイルが既に存在するかどうかをスキャン後ではなくスキャン前に確認するようにした。 (#165) (@and910805)
+- どのイベントも該当しない時間範囲を指定すると、エラーを表示せずに空の結果を出力していた。`--time-offset` が0以下の場合、`--timeline-start` が `--timeline-end` より後の場合、`--time-offset` の開始時刻が `--timeline-end` より後の場合に、エラーを表示するようにした。 (#165) (@and910805)
+- `suzaku --help | head -1` のように、読み取り側がパイプを先に閉じると、`suzaku` と `suzaku --help` がパニックすることがある問題を修正した。 (#165) (@and910805)
+
 ## 3.1.1 [2026/12/12] - Winter Release
 
 **バグ修正:**
