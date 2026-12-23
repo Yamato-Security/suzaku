@@ -38,12 +38,10 @@ pub fn aws_search(options: &SearchOptions, common_opt: &CommonOptions) {
         if let Ok(geo) = res {
             geo_search = Some(geo);
         } else {
-            p(
-                Red.rdg(no_color),
-                "Could not find the appropriate MaxMind GeoIP .mmdb database files.\n",
-                true,
+            fatal_error(
+                no_color,
+                "Could not find the appropriate MaxMind GeoIP .mmdb database files.",
             );
-            return;
         }
     }
 

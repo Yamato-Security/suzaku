@@ -11,7 +11,7 @@
 // PARTICULAR PURPOSE, QUIET ENJOYMENT, OR NON-INFRINGEMENT. See the RPL for specific language
 // governing rights and limitations under the RPL.
 
-use crate::core::color::SuzakuColor::{Green, Red};
+use crate::core::color::SuzakuColor::Green;
 use crate::core::duckdb_out::SuzakuMeta;
 use crate::core::errorlog::log_error;
 use crate::core::log_source::LogSource;
@@ -42,12 +42,10 @@ pub fn make_timeline(options: &TimelineOptions, common_opt: &CommonOptions, log:
         if let Ok(geo) = res {
             geo_search = Some(geo);
         } else {
-            p(
-                Red.rdg(no_color),
-                "Could not find the appropriate MaxMind GeoIP .mmdb database files.\n",
-                true,
+            fatal_error(
+                no_color,
+                "Could not find the appropriate MaxMind GeoIP .mmdb database files.",
             );
-            return;
         }
     }
     let profile = load_profile(&log, &geo_search, false);
@@ -62,12 +60,10 @@ pub fn make_timeline(options: &TimelineOptions, common_opt: &CommonOptions, log:
     let rules = rules::filter_rules_by_level(&rules, &options.min_level);
     let correlation_rules = rules::load_correlation_yamls_from_dir(&options.rules);
     if rules.is_empty() && correlation_rules.is_empty() {
-        p(
-            Red.rdg(no_color),
-            "Suzaku could not load any rules. Please download the rules with the update-rules command.\n",
-            true,
+        fatal_error(
+            no_color,
+            "Suzaku could not load any rules. Please download the rules with the update-rules command.",
         );
-        return;
     }
     let mut correlation_engine = CorrelationEngine::new();
     let mut total_correlation_rules = 0;
@@ -103,14 +99,7 @@ pub fn make_timeline(options: &TimelineOptions, common_opt: &CommonOptions, log:
                     }
                 }
             }
-            Err(e) => {
-                p(
-                    Red.rdg(no_color),
-                    &format!("Error parsing correlation rule: {e}"),
-                    true,
-                );
-                return;
-            }
+            Err(e) => fatal_error(no_color, &format!("Error parsing correlation rule: {e}")),
         }
     }
 

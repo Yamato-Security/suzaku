@@ -11,14 +11,13 @@
 // PARTICULAR PURPOSE, QUIET ENJOYMENT, OR NON-INFRINGEMENT. See the RPL for specific language
 // governing rights and limitations under the RPL.
 
-use crate::core::color::SuzakuColor::Red;
 use crate::core::duckdb_out::{self, SuzakuMeta, nullable, quote_ident, timestamp_expr};
 use crate::core::errorlog::{log_error, log_warn};
 use crate::core::log_source::LogSource;
 use crate::core::scan::{load_aws_events_from_file, process_events_from_dir};
 use crate::core::timeline_writer::{duckdb_column_name, resolve_output_targets};
 use crate::core::util::{
-    error_msg, fatal_error, get_writer, output_path_info, p, report_unreadable_input,
+    error_msg, fatal_error, get_writer, output_path_info, report_unreadable_input,
     sanitize_csv_field, upsert_count_entry,
 };
 use crate::option::cli::{MetricsOptions, OutputFormat};
@@ -193,14 +192,10 @@ pub fn aws_metrics(opt: &MetricsOptions, no_color: bool) {
     if let Some(path) = opt.geo_ip.as_ref() {
         match GeoIPSearch::new(path) {
             Ok(geo) => geo_search = Some(geo),
-            Err(_) => {
-                p(
-                    Red.rdg(no_color),
-                    "Could not find the appropriate MaxMind GeoIP .mmdb database files.\n",
-                    true,
-                );
-                return;
-            }
+            Err(_) => fatal_error(
+                no_color,
+                "Could not find the appropriate MaxMind GeoIP .mmdb database files.",
+            ),
         }
     }
 

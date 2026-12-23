@@ -82,7 +82,13 @@ pub fn filter_by_time(opt: &TimeOption, value: &Value, ts_key: &str) -> bool {
             Some(d) => d,
             None => return false,
         };
-        if event_time < now - duration {
+        // An offset that reaches back past the earliest date chrono can represent (about
+        // 262,000 years, e.g. `300000y`) has no lower bound, so it keeps every event. Plain
+        // `now - duration` panics with "`DateTime - TimeDelta` overflowed" there.
+        if now
+            .checked_sub_signed(duration)
+            .is_some_and(|cutoff| event_time < cutoff)
+        {
             return false;
         }
     }
@@ -394,6 +400,19 @@ mod tests {
         };
         let value = json!({ "eventTimestamp": "2025-11-30T01:45:06.4650448Z" });
         assert!(filter_by_time(&opt, &value, "eventTimestamp"));
+    }
+
+    #[test]
+    fn filter_by_time_keeps_events_when_the_offset_reaches_past_the_earliest_date() {
+        let value = json!({ "eventTime": "2024-01-01T00:00:00Z" });
+        for offset in ["300000y", "100000000d"] {
+            let opt = TimeOption {
+                timeline_start: None,
+                timeline_end: None,
+                time_offset: Some(offset.to_string()),
+            };
+            assert!(filter_by_time(&opt, &value, "eventTime"), "{offset}");
+        }
     }
 
     #[test]

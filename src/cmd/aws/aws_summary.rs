@@ -11,7 +11,7 @@
 // PARTICULAR PURPOSE, QUIET ENJOYMENT, OR NON-INFRINGEMENT. See the RPL for specific language
 // governing rights and limitations under the RPL.
 
-use crate::core::color::SuzakuColor::{Orange, Red};
+use crate::core::color::SuzakuColor::Orange;
 use crate::core::duckdb_out::{
     self, MULTI_VALUE_SEPARATOR, OUTCOME_ENUM, SuzakuMeta, list_expr, nullable, quote_ident,
     timestamp_expr,
@@ -316,12 +316,10 @@ pub fn aws_summary(
         if let Ok(geo) = res {
             geo_search = Some(geo);
         } else {
-            p(
-                Red.rdg(no_color),
-                "Could not find the appropriate MaxMind GeoIP .mmdb database files.\n",
-                true,
+            fatal_error(
+                no_color,
+                "Could not find the appropriate MaxMind GeoIP .mmdb database files.",
             );
-            return;
         }
     }
     let abused_aws_api_calls = read_abused_aws_api_calls("rules/config/abused_aws_api_calls.csv");
