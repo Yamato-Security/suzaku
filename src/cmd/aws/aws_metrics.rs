@@ -602,6 +602,14 @@ mod tests {
         r#"{"eventTime":"2024-01-03T00:00:00Z","eventName":"DeleteTrail","sourceIPAddress":"1.1.1.1","awsRegion":"ap-northeast-1"}"#,
     ];
 
+    /// The GeoLite2 test databases resolve 89.160.20.112 in all three databases, to three
+    /// different values, and 1.0.0.1 in the ASN database only.
+    const GEO_EVENTS: [&str; 3] = [
+        r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"89.160.20.112"}"#,
+        r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"1.0.0.1"}"#,
+        r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"cloudtrail.amazonaws.com"}"#,
+    ];
+
     #[test]
     fn metrics_rejects_a_collision_after_the_initial_check() {
         let dir = tempfile::tempdir().unwrap();
@@ -729,23 +737,23 @@ mod tests {
         // Small GeoLite2 test databases shipped under test_files/mmdb/.
         let mut geo = GeoIPSearch::new(Path::new("test_files/mmdb"))
             .expect("GeoLite2 test .mmdb files must be present under test_files/mmdb/");
-        let events = [
-            // 81.2.69.142 is one of the addresses the GeoLite2 test databases resolve.
-            r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"81.2.69.142"}"#,
-            r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"cloudtrail.amazonaws.com"}"#,
-        ];
-        let metrics = metrics_from(&["sourceIPAddress"], &events, true);
+        let metrics = metrics_from(&["sourceIPAddress"], &GEO_EVENTS, true);
         let records = build_records(&metrics, Some(&mut geo));
+        let geo_cells = |value: &str| {
+            let record = records.iter().find(|r| r.value == value).unwrap();
+            record.geo_cells()
+        };
 
-        let service = records
-            .iter()
-            .find(|r| r.value == "cloudtrail.amazonaws.com")
-            .unwrap();
-        assert_eq!(service.geo_cells(), [NO_VALUE, NO_VALUE, NO_VALUE]);
-
-        let enriched = records.iter().find(|r| r.value == "81.2.69.142").unwrap();
-        assert_eq!(enriched.src_city.as_deref(), Some("London"));
-        assert_eq!(enriched.src_country.as_deref(), Some("United Kingdom"));
+        assert_eq!(
+            geo_cells("89.160.20.112"),
+            ["Bredband2 AB", "Linköping", "Sweden"]
+        );
+        // A lookup that finds nothing gives "-". A value that is not an IP is never looked up.
+        assert_eq!(geo_cells("1.0.0.1"), ["Google Inc.", "-", "-"]);
+        assert_eq!(
+            geo_cells("cloudtrail.amazonaws.com"),
+            [NO_VALUE, NO_VALUE, NO_VALUE]
+        );
     }
 
     // Without -G the GeoIP columns are absent entirely (and omitted from JSON).
@@ -762,7 +770,7 @@ mod tests {
     fn csv_header_matches_the_geoip_setting() {
         assert_eq!(csv_header(false).len(), 6);
         assert_eq!(csv_header(true).len(), 9);
-        assert_eq!(csv_header(true)[8], "SrcCountry");
+        assert_eq!(csv_header(true)[6..], ["SrcASN", "SrcCity", "SrcCountry"]);
     }
 
     // -----------------------------------------------------------------------
@@ -934,33 +942,29 @@ mod tests {
 
         let mut geo = GeoIPSearch::new(Path::new("test_files/mmdb"))
             .expect("GeoLite2 test .mmdb files must be present under test_files/mmdb/");
-        let events = [
-            r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"81.2.69.142"}"#,
-            r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"cloudtrail.amazonaws.com"}"#,
-        ];
-        let (_tmp, conn) = duckdb_of_events(&["sourceIPAddress"], &events, Some(&mut geo));
+        let (_tmp, conn) = duckdb_of_events(&["sourceIPAddress"], &GEO_EVENTS, Some(&mut geo));
         let geoip_enabled: bool = conn
             .query_row("SELECT geoip_enabled FROM suzaku_meta", [], |r| r.get(0))
             .unwrap();
         assert!(geoip_enabled);
 
-        let country: Option<String> = conn
-            .query_row(
-                "SELECT SrcCountry FROM metrics WHERE Value = '81.2.69.142'",
-                [],
-                |r| r.get(0),
+        let geo_columns = |value: &str| -> [Option<String>; 3] {
+            conn.query_row(
+                "SELECT SrcASN, SrcCity, SrcCountry FROM metrics WHERE Value = ?",
+                [value],
+                |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]),
             )
-            .unwrap();
-        assert_eq!(country.as_deref(), Some("United Kingdom"));
-        // A value that is not an IP could not be enriched: NULL, not a placeholder.
-        let unenriched: Option<String> = conn
-            .query_row(
-                "SELECT SrcCountry FROM metrics WHERE Value = 'cloudtrail.amazonaws.com'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(unenriched, None);
+            .unwrap()
+        };
+        let text = |value: &str| Some(value.to_string());
+        assert_eq!(
+            geo_columns("89.160.20.112"),
+            [text("Bredband2 AB"), text("Linköping"), text("Sweden")]
+        );
+        // What a database does not know is NULL, not a placeholder, and so is every column of a
+        // value that is not an IP.
+        assert_eq!(geo_columns("1.0.0.1"), [text("Google Inc."), None, None]);
+        assert_eq!(geo_columns("cloudtrail.amazonaws.com"), [None, None, None]);
     }
 
     /// P1: the file states which command, version and coverage produced it.
