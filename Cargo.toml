@@ -59,6 +59,8 @@ terminal_size = "0.4.*"
 ureq = "3"
 rayon = "1"
 tempfile = "3"
+# Use the same YAML document reader as sigma-rust to surface individual parse errors.
+yaml_serde = "0.10.7"
 sigma-rust = { git = "https://github.com/Yamato-Security/sigma-rust", tag = "v0.7.4" }
 # Parquet input support. Compression codecs cover what CloudTrail-to-Parquet
 # pipelines actually emit (Athena/Glue/Firehose): snappy, gzip, zstd, lz4.

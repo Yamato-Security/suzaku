@@ -12,50 +12,141 @@
 // governing rights and limitations under the RPL.
 
 use crate::core::log_source::LogSource;
-use sigma_rust::Rule;
-use sigma_rust::rule_from_yaml;
+use serde::Deserialize;
+use sigma_rust::{CorrelationEngine, Rule, SigmaCorrelationRule, rule_from_yaml};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub fn load_correlation_yamls_from_dir(path: &PathBuf) -> Vec<String> {
-    let mut yaml_contents = Vec::new();
-    if path.is_file() {
-        if path.extension().and_then(|s| s.to_str()) == Some("yml")
-            && let Ok(contents) = fs::read_to_string(path)
-            && contains_correlation_key(&contents)
-        {
-            yaml_contents.push(contents);
-        }
-        return yaml_contents;
-    }
-
-    load_correlation_yamls_recursive(path, &mut yaml_contents);
-    yaml_contents
+#[derive(Default)]
+pub struct Correlations {
+    pub engine: CorrelationEngine,
+    pub loaded: usize,
+    pub ignored: usize,
 }
 
-fn load_correlation_yamls_recursive(directory: &PathBuf, yaml_contents: &mut Vec<String>) {
-    if let Ok(entries) = fs::read_dir(directory) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("yml") {
-                if let Ok(contents) = fs::read_to_string(&path)
-                    && contains_correlation_key(&contents)
-                {
-                    yaml_contents.push(contents);
+impl Correlations {
+    pub fn load(
+        path: &Path,
+        log: &LogSource,
+        ignore_ids: &HashSet<String>,
+    ) -> Result<Self, String> {
+        let mut rules = Self::default();
+        rules.visit(path, log, ignore_ids)?;
+        Ok(rules)
+    }
+
+    fn visit(
+        &mut self,
+        path: &Path,
+        log: &LogSource,
+        ignore_ids: &HashSet<String>,
+    ) -> Result<(), String> {
+        if path.is_dir() {
+            if let Ok(entries) = fs::read_dir(path) {
+                for entry in entries.flatten() {
+                    self.visit(&entry.path(), log, ignore_ids)?;
                 }
-            } else if path.is_dir() {
-                load_correlation_yamls_recursive(&path, yaml_contents);
+            }
+        } else if path.extension().is_some_and(|ext| ext == "yml")
+            && path.is_file()
+            && let Ok(yaml) = fs::read_to_string(path)
+            && yaml.contains("correlation")
+        {
+            self.add_file(&yaml, log, ignore_ids).map_err(|e| {
+                format!("Error parsing correlation rule in {}: {e}", path.display())
+            })?;
+        }
+        Ok(())
+    }
+
+    // sigma-rust 0.7.4's bulk parser drops bad documents. Use real YAML document
+    // boundaries and deserialize the same Sigma types directly so errors survive.
+    fn add_file(
+        &mut self,
+        yaml: &str,
+        log: &LogSource,
+        ignore_ids: &HashSet<String>,
+    ) -> Result<(), String> {
+        let docs = yaml_serde::Deserializer::from_str(yaml)
+            .enumerate()
+            .map(|(i, doc)| {
+                yaml_serde::Value::deserialize(doc).map_err(|e| format!("document {}: {e}", i + 1))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // A comment or description mentioning correlations is not a correlation rule.
+        if !docs.iter().any(|doc| doc.get("correlation").is_some()) {
+            return Ok(());
+        }
+        let mut correlations = Vec::new();
+        let mut bases = Vec::new();
+        for (i, doc) in docs.into_iter().enumerate() {
+            if doc.is_null() {
+                continue;
+            }
+            let error = |e| format!("document {}: {e}", i + 1);
+            if doc.get("correlation").is_some() {
+                let rule: SigmaCorrelationRule = yaml_serde::from_value(doc).map_err(error)?;
+                if is_ignored(rule.id.as_deref(), ignore_ids) {
+                    self.ignored += 1;
+                    continue;
+                }
+                CorrelationEngine::parse_timespan(&rule.correlation.timespan)
+                    .map_err(|e| format!("document {} ({}): {e}", i + 1, rule.title))?;
+                correlations.push(rule);
+            } else {
+                let base: Rule = yaml_serde::from_value(doc).map_err(error)?;
+                if is_ignored(base.id.as_deref(), ignore_ids) {
+                    self.ignored += 1;
+                    return Ok(());
+                }
+                if !base
+                    .logsource
+                    .service
+                    .as_deref()
+                    .is_some_and(|service| log.supported_services().contains(&service))
+                {
+                    return Ok(());
+                }
+                bases.push(base);
             }
         }
+        if correlations.is_empty() {
+            return Ok(());
+        }
+        // Suzaku bundles each correlation and its bases in the same file. In
+        // particular, zero bases loaded out of zero is not a runnable rule.
+        for rule in &correlations {
+            if rule.correlation.rules.is_empty() {
+                return Err(format!("{} has no base rule references", rule.title));
+            }
+            for label in &rule.correlation.rules {
+                if !bases.iter().any(|base| {
+                    base.id.as_ref() == Some(label)
+                        || base.name.as_ref() == Some(label)
+                        || &base.title == label
+                }) {
+                    return Err(format!(
+                        "{} references a missing base rule: {label}",
+                        rule.title
+                    ));
+                }
+            }
+        }
+        for base in bases {
+            let key = base
+                .id
+                .as_ref()
+                .or(base.name.as_ref())
+                .unwrap_or(&base.title);
+            self.engine.add_base_rule(key.clone(), base);
+        }
+        for rule in correlations {
+            self.engine.add_correlation_rule(rule);
+            self.loaded += 1;
+        }
+        Ok(())
     }
-}
-
-fn contains_correlation_key(yaml_content: &str) -> bool {
-    yaml_content.lines().any(|line| {
-        let trimmed = line.trim();
-        trimmed.starts_with("correlation:") || trimmed.contains("correlation:")
-    })
 }
 
 pub fn load_rules_from_dir(path: &PathBuf, log: &LogSource) -> Vec<Rule> {

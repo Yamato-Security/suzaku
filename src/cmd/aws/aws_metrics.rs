@@ -11,15 +11,14 @@
 // PARTICULAR PURPOSE, QUIET ENJOYMENT, OR NON-INFRINGEMENT. See the RPL for specific language
 // governing rights and limitations under the RPL.
 
-use crate::core::color::SuzakuColor::Red;
 use crate::core::duckdb_out::{self, SuzakuMeta, nullable, quote_ident, timestamp_expr};
 use crate::core::errorlog::{log_error, log_warn};
 use crate::core::log_source::LogSource;
-use crate::core::scan::{load_aws_events_from_file, process_events_from_dir};
-use crate::core::timeline_writer::{duckdb_column_name, resolve_output_targets};
+use crate::core::scan::{process_events_from_dir, read_input_file};
+use crate::core::timeline_writer::{checked_output_targets, duckdb_column_name};
 use crate::core::util::{
-    error_msg, fatal_error, get_writer, output_path_info, p, report_unreadable_input,
-    sanitize_csv_field, upsert_count_entry,
+    error_msg, fatal_error, get_writer, output_path_info, sanitize_csv_field, upsert_count_entry,
+    write_json_records,
 };
 use crate::option::cli::{MetricsOptions, OutputFormat};
 use crate::option::geoip::GeoIPSearch;
@@ -30,8 +29,6 @@ use serde::Serialize;
 use serde_json::Value;
 use sigma_rust::{Event, event_from_json};
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 /// Value shown for an event that has no value for the requested field. CloudTrail routinely
@@ -193,14 +190,10 @@ pub fn aws_metrics(opt: &MetricsOptions, no_color: bool) {
     if let Some(path) = opt.geo_ip.as_ref() {
         match GeoIPSearch::new(path) {
             Ok(geo) => geo_search = Some(geo),
-            Err(_) => {
-                p(
-                    Red.rdg(no_color),
-                    "Could not find the appropriate MaxMind GeoIP .mmdb database files.\n",
-                    true,
-                );
-                return;
-            }
+            Err(_) => fatal_error(
+                no_color,
+                "Could not find the appropriate MaxMind GeoIP .mmdb database files.",
+            ),
         }
     }
 
@@ -236,19 +229,12 @@ pub fn aws_metrics(opt: &MetricsOptions, no_color: bool) {
             Err(e) => log_error(&format!("Failed to scan directory {}: {e}", d.display())),
         }
     } else if let Some(f) = file {
-        match load_aws_events_from_file(f) {
-            Ok(events) => {
-                stats_func(&events);
-                scan.files = 1;
-            }
-            Err(e) => {
-                report_unreadable_input(no_color, f, &e);
-                return;
-            }
-        }
+        stats_func(&read_input_file(f, &LogSource::Aws, no_color));
+        scan.files = 1;
     }
 
-    output_metrics(&metrics, opt, geo_search.as_mut(), no_color, scan);
+    output_metrics(&metrics, opt, geo_search.as_mut(), no_color, scan)
+        .unwrap_or_else(|e| fatal_error(no_color, &e));
 }
 
 // ---------------------------------------------------------------------------
@@ -324,10 +310,10 @@ fn output_metrics(
     geo_search: Option<&mut GeoIPSearch>,
     no_color: bool,
     scan: ScanStats,
-) {
+) -> Result<(), String> {
     if metrics.is_empty() {
         error_msg(no_color, "No results found.");
-        return;
+        return Ok(());
     }
 
     // The field is spelled correctly (`-F` is validated up front) but these logs do not carry
@@ -347,12 +333,12 @@ fn output_metrics(
     let Some(output) = opt.output.as_ref() else {
         let records = build_records(metrics, geo_search);
         print_tables(metrics, &records, geo_enabled);
-        return;
+        return Ok(());
     };
 
     // One <base>.<ext> per requested format, deduped — the same resolution the timeline and
     // summary commands use, so -o/-t behave identically across the tool.
-    let targets = resolve_output_targets(output, &opt.output_types);
+    let targets = checked_output_targets(output, &opt.output_types, opt.clobber)?;
     let path_for = |format: OutputFormat| -> Option<PathBuf> {
         targets
             .iter()
@@ -360,68 +346,33 @@ fn output_metrics(
             .map(|(_, path)| path.clone())
     };
 
-    // Checked before the records are built so an existing file fails immediately, without
-    // first paying for the GeoIP lookups.
-    if !opt.clobber
-        && let Some(path) = targets
-            .iter()
-            .map(|(_, path)| path)
-            .find(|path| path.exists())
-    {
-        error_msg(
-            no_color,
-            &format!(
-                "The file {} already exists. Use --clobber to overwrite.",
-                path.display()
-            ),
-        );
-        return;
-    }
-
     let records = build_records(metrics, geo_search);
     let mut output_paths: Vec<PathBuf> = Vec::new();
 
     if let Some(csv_path) = path_for(OutputFormat::Csv) {
-        write_csv(&csv_path, &records, geo_enabled, no_color);
+        write_csv(&csv_path, &records, geo_enabled, opt.clobber)?;
         output_paths.push(csv_path);
     }
 
     if let Some(json_path) = path_for(OutputFormat::Json) {
-        let file = File::create(&json_path).unwrap_or_else(|e| {
-            fatal_error(
-                no_color,
-                &format!("Cannot write to output file {}: {e}", json_path.display()),
-            )
-        });
-        let mut writer = BufWriter::new(file);
-        serde_json::to_writer_pretty(&mut writer, &records).unwrap();
-        writer.flush().unwrap();
+        write_json_records(&json_path, &records, false, opt.clobber)?;
         output_paths.push(json_path);
     }
 
     if let Some(jsonl_path) = path_for(OutputFormat::Jsonl) {
-        let file = File::create(&jsonl_path).unwrap_or_else(|e| {
-            fatal_error(
-                no_color,
-                &format!("Cannot write to output file {}: {e}", jsonl_path.display()),
-            )
-        });
-        let mut writer = BufWriter::new(file);
-        for record in &records {
-            writeln!(writer, "{}", serde_json::to_string(record).unwrap()).unwrap();
-        }
-        writer.flush().unwrap();
+        write_json_records(&jsonl_path, &records, true, opt.clobber)?;
         output_paths.push(jsonl_path);
     }
 
     if let Some(duckdb_path) = path_for(OutputFormat::Duckdb) {
-        match write_duckdb_metrics(&duckdb_path, &records, geo_enabled, scan) {
-            Ok(()) => output_paths.push(duckdb_path),
-            Err(e) => fatal_error(no_color, &e),
-        }
+        duckdb_out::export(&duckdb_path, opt.clobber, |path| {
+            write_duckdb_metrics(path, &records, geo_enabled, scan)
+        })?;
+        output_paths.push(duckdb_path);
     }
 
     output_path_info(no_color, output_paths.as_slice(), true);
+    Ok(())
 }
 
 /// Column names for the CSV output. The stdout tables replace `Field`/`Value` with a single
@@ -441,10 +392,16 @@ fn csv_header(geo_enabled: bool) -> Vec<&'static str> {
     header
 }
 
-fn write_csv(path: &Path, records: &[MetricRecord], geo_enabled: bool, no_color: bool) {
-    let mut wtr =
-        get_writer(&Some(path.to_path_buf())).unwrap_or_else(|e| fatal_error(no_color, &e));
-    wtr.write_record(csv_header(geo_enabled)).unwrap();
+fn write_csv(
+    path: &Path,
+    records: &[MetricRecord],
+    geo_enabled: bool,
+    clobber: bool,
+) -> Result<(), String> {
+    let mut wtr = get_writer(&Some(path.to_path_buf()), clobber)?;
+    let write_error = |e| format!("Cannot write to output file {}: {e}", path.display());
+    wtr.write_record(csv_header(geo_enabled))
+        .map_err(write_error)?;
     for record in records {
         let mut row = vec![
             record.field.clone(),
@@ -458,9 +415,10 @@ fn write_csv(path: &Path, records: &[MetricRecord], geo_enabled: bool, no_color:
             row.extend(record.geo_cells());
         }
         let sanitized: Vec<String> = row.iter().map(|f| sanitize_csv_field(f)).collect();
-        wtr.write_record(&sanitized).unwrap();
+        wtr.write_record(&sanitized).map_err(write_error)?;
     }
-    wtr.flush().ok();
+    wtr.flush()
+        .map_err(|e| format!("Cannot flush output file {}: {e}", path.display()))
 }
 
 /// CloudTrail field path -> the DuckDB timeline column holding the same fact, e.g.
@@ -643,6 +601,25 @@ mod tests {
         r#"{"eventTime":"2024-01-01T00:00:00Z","eventName":"ListBuckets","sourceIPAddress":"2.2.2.2","awsRegion":"us-east-1","userIdentity":{"accessKeyId":"ASIA1"}}"#,
         r#"{"eventTime":"2024-01-03T00:00:00Z","eventName":"DeleteTrail","sourceIPAddress":"1.1.1.1","awsRegion":"ap-northeast-1"}"#,
     ];
+
+    #[test]
+    fn metrics_rejects_a_collision_after_the_initial_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("out");
+        let opt = MetricsOptions {
+            output: Some(base.clone()),
+            output_types: vec![OutputFormat::Csv, OutputFormat::Jsonl],
+            ..Default::default()
+        };
+        checked_output_targets(&base, &opt.output_types, false).unwrap();
+        let metrics = metrics_from(&["eventName"], &EVENTS, true);
+        let other = base.with_extension("jsonl");
+        std::fs::write(&other, "other result").unwrap();
+        let err = output_metrics(&metrics, &opt, None, true, ScanStats::default()).unwrap_err();
+        assert!(err.contains("out.jsonl"), "{err}");
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "other result");
+        assert!(!base.with_extension("csv").exists());
+    }
 
     #[test]
     fn counts_every_requested_field_in_one_pass() {

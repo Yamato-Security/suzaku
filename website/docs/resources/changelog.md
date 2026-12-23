@@ -3,6 +3,19 @@
 !!! info
     This page mirrors the project [`CHANGELOG.md`](https://github.com/Yamato-Security/suzaku/blob/main/CHANGELOG.md). See the [Releases page](https://github.com/Yamato-Security/suzaku/releases) for downloads.
 
+## Unreleased
+
+**Bug Fixes:**
+
+- Suzaku exited with status 0 when it rejected its options and did nothing, for example for a missing input file or rules directory, so `suzaku ... && next-step` carried on. These cases now exit with status 1. `aws-ct-metrics` and `aws-ct-summary` now also check for an existing output file before the scan instead of after it, like the other commands. (#165) (@and910805)
+- A time range that no event can fall into silently produced an empty result. Suzaku now reports an error for a `--time-offset` of zero or less, a `--timeline-start` after `--timeline-end`, and a `--time-offset` that starts after `--timeline-end`. (#165) (@and910805)
+- `suzaku` and `suzaku --help` could panic when the reader closed the pipe early, as in `suzaku --help | head -1`. (#165) (@and910805)
+- Suzaku now exits with status 1 when the GeoIP directory is missing its databases, the output profile cannot be read, or no rules apply to the selected log source. A missing profile no longer causes `aws-ct-search` to panic. (#210) (@YamatoSecurity)
+- Suzaku now reports malformed correlation rules, invalid time windows and missing base rules before scanning. Previously, an invalid rule could leave a scan with zero usable rules and a successful exit status. (#210) (@YamatoSecurity)
+- An unreadable single input (`-f`) now exits with status 1. Invalid search filters and regular expressions also fail before opening the output, so these errors preserve previous results even with `--clobber`. Directory scans still skip individual unreadable files. (#210) (@YamatoSecurity)
+- `aws-ct-metrics` and `aws-ct-summary` now exit with status 1 if another process creates the requested output during the scan and `--clobber` is off. (#210) (@YamatoSecurity)
+- A `--time-offset` that reaches back more than about 262,000 years, such as `300000y`, made Suzaku panic. It now keeps every event. (#210) (@YamatoSecurity)
+
 ## 3.1.1 [2026/12/12] - Winter Release
 
 **Bug Fixes:**

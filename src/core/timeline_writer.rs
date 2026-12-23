@@ -1375,14 +1375,29 @@ pub fn resolve_output_targets(
         .collect()
 }
 
-/// The concrete output file paths a run would write for `output_types` under a base `-o` path,
-/// e.g. `<base>.csv` / `<base>.duckdb`. Used to preflight `--clobber` against every file that
-/// would actually be created, not just the literal `-o` value.
-pub fn resolve_output_paths(output_path: &Path, output_types: &[OutputFormat]) -> Vec<PathBuf> {
-    resolve_output_targets(output_path, output_types)
-        .into_iter()
-        .map(|(_, path)| path)
-        .collect()
+/// Check every requested format both before the scan and when the writers are opened.
+/// A different process may have saved a result while this command was scanning.
+pub fn checked_output_targets(
+    output: &Path,
+    formats: &[OutputFormat],
+    clobber: bool,
+) -> Result<Vec<(OutputFormat, PathBuf)>, String> {
+    let targets = resolve_output_targets(output, formats);
+    if !clobber {
+        let existing: Vec<_> = targets
+            .iter()
+            .map(|(_, path)| path)
+            .filter(|path| path.exists() || path.is_symlink())
+            .map(|path| path.display().to_string())
+            .collect();
+        if !existing.is_empty() {
+            return Err(format!(
+                "The output file already exists: {}. Please specify a different filename or add the -C, --clobber option to overwrite.",
+                existing.join(", ")
+            ));
+        }
+    }
+    Ok(targets)
 }
 
 /// Build the output writers for the requested formats. Each format writes to `<output>.<ext>`
@@ -1393,6 +1408,7 @@ pub fn resolve_output_paths(output_path: &Path, output_types: &[OutputFormat]) -
 pub fn init_writers(
     output_path: Option<&PathBuf>,
     output_types: &[OutputFormat],
+    clobber: bool,
     profile: &[(String, String)],
     meta: SuzakuMeta,
 ) -> Result<(Writers, Vec<PathBuf>), String> {
@@ -1400,12 +1416,12 @@ pub fn init_writers(
     let mut writers = Writers::new();
 
     if let Some(output_path) = output_path {
-        for (fmt, path) in resolve_output_targets(output_path, output_types) {
+        for (fmt, path) in checked_output_targets(output_path, output_types, clobber)? {
             output_pathes.push(path.clone());
             writers = match fmt {
-                OutputFormat::Csv => writers.with_csv(get_writer(&Some(path))?),
-                OutputFormat::Json => writers.with_json(get_json_writer(&Some(path))?),
-                OutputFormat::Jsonl => writers.with_jsonl(get_json_writer(&Some(path))?),
+                OutputFormat::Csv => writers.with_csv(get_writer(&Some(path), clobber)?),
+                OutputFormat::Json => writers.with_json(get_json_writer(&Some(path), clobber)?),
+                OutputFormat::Jsonl => writers.with_jsonl(get_json_writer(&Some(path), clobber)?),
                 OutputFormat::Duckdb => {
                     let columns: Vec<String> = profile.iter().map(|(k, _)| k.clone()).collect();
                     writers.with_duckdb(DuckDbSink::new(&path, &columns, meta.clone())?)
@@ -1952,7 +1968,7 @@ mod tests {
         use crate::core::util::load_profile;
         use sigma_rust::{event_from_json, rule_from_yaml};
 
-        let profile = load_profile(log, geo, true);
+        let profile = load_profile(log, geo, true).unwrap();
         let rule = rule_from_yaml(
             "title: t\nlogsource:\n    category: test\ndetection:\n    selection:\n        eventName: E\n    condition: selection\n",
         )
@@ -2042,7 +2058,7 @@ mod tests {
         use crate::core::util::load_profile;
         use sigma_rust::{event_from_json, rule_from_yaml};
 
-        let profile = load_profile(log, geo, false);
+        let profile = load_profile(log, geo, false).unwrap();
         let rule = rule_from_yaml(
             "title: t\nlogsource:\n    category: test\ndetection:\n    selection:\n        eventName: E\n    condition: selection\n",
         )
@@ -2116,7 +2132,7 @@ mod tests {
         use crate::core::util::load_profile;
         use sigma_rust::{SigmaCorrelationRule, TimestampedEvent, event_from_json, rule_from_yaml};
 
-        let profile = load_profile(log, geo, true);
+        let profile = load_profile(log, geo, true).unwrap();
         let base_rule = rule_from_yaml(
             "title: t\nlogsource:\n    category: test\ndetection:\n    selection:\n        eventName: E\n    condition: selection\n",
         )
@@ -2178,7 +2194,7 @@ mod tests {
 
         let mut geo = None;
         // `skip_sigma: false` keeps the `RuleTitle` column, so the row can be identified.
-        let profile = load_profile(&LogSource::Gws, &geo, false);
+        let profile = load_profile(&LogSource::Gws, &geo, false).unwrap();
         let base_rule = rule_from_yaml(
             "title: t\nlogsource:\n    category: test\ndetection:\n    selection:\n        eventName: E\n    condition: selection\n",
         )
@@ -2867,6 +2883,13 @@ mod tests {
 
     #[test]
     fn resolve_output_paths_expands_base_per_format_and_dedups() {
+        let resolve_output_paths = |path: &Path, formats: &[OutputFormat]| {
+            checked_output_targets(path, formats, true)
+                .unwrap()
+                .into_iter()
+                .map(|(_, path)| path)
+                .collect::<Vec<_>>()
+        };
         // Each format maps the base to <base>.<ext>, preserving order.
         assert_eq!(
             resolve_output_paths(
@@ -2968,7 +2991,7 @@ mod tests {
         use sigma_rust::{SigmaCorrelationRule, event_from_json, rule_from_yaml};
 
         let mut geo = None;
-        let profile = load_profile(log, &geo, false);
+        let profile = load_profile(log, &geo, false).unwrap();
         let rule = rule_from_yaml(MATCH_E_RULE).unwrap();
         let config = OutputConfig::new(true, run.raw, run.localtime, run.sort);
         let dir = tempfile::tempdir().unwrap();
@@ -3332,7 +3355,7 @@ mod tests {
         use crate::core::log_source::LogSource;
         use crate::core::util::load_profile;
         let mut geo = None;
-        let profile = load_profile(&LogSource::Aws, &geo, false);
+        let profile = load_profile(&LogSource::Aws, &geo, false).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let csv_path = dir.path().join("out.csv");
         let config = OutputConfig::new(true, false, false, true);
@@ -3408,7 +3431,7 @@ mod tests {
 
         for with_csv in [false, true] {
             let mut geo = None;
-            let profile = load_profile(&LogSource::Aws, &geo, false);
+            let profile = load_profile(&LogSource::Aws, &geo, false).unwrap();
             let keys: Vec<String> = profile.iter().map(|(k, _)| k.clone()).collect();
             let dir = tempfile::tempdir().unwrap();
             let db_path = dir.path().join("out.duckdb");

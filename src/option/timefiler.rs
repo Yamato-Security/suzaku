@@ -82,7 +82,13 @@ pub fn filter_by_time(opt: &TimeOption, value: &Value, ts_key: &str) -> bool {
             Some(d) => d,
             None => return false,
         };
-        if event_time < now - duration {
+        // An offset that reaches back past the earliest date chrono can represent (about
+        // 262,000 years, e.g. `300000y`) has no lower bound, so it keeps every event. Plain
+        // `now - duration` panics with "`DateTime - TimeDelta` overflowed" there.
+        if now
+            .checked_sub_signed(duration)
+            .is_some_and(|cutoff| event_time < cutoff)
+        {
             return false;
         }
     }
@@ -145,6 +151,11 @@ pub(crate) fn parse_offset(offset: &str) -> Option<Duration> {
     let unit = chars.next_back()?; // None => empty input, no panic
     let num = chars.as_str(); // everything before the unit character
     let n: i64 = num.parse().ok()?;
+    // A zero or negative offset puts the `now - duration` cutoff at or after the present, so
+    // every past event would be dropped and the scan would silently come back empty.
+    if n <= 0 {
+        return None;
+    }
     // Use checked multiplication and chrono's non-panicking `try_*` constructors so a huge
     // numeric offset (e.g. `9223372036854775807y`) is rejected as `None` instead of panicking
     // with "attempt to multiply with overflow" / an out-of-range `Duration`.
@@ -392,6 +403,19 @@ mod tests {
     }
 
     #[test]
+    fn filter_by_time_keeps_events_when_the_offset_reaches_past_the_earliest_date() {
+        let value = json!({ "eventTime": "2024-01-01T00:00:00Z" });
+        for offset in ["300000y", "100000000d"] {
+            let opt = TimeOption {
+                timeline_start: None,
+                timeline_end: None,
+                time_offset: Some(offset.to_string()),
+            };
+            assert!(filter_by_time(&opt, &value, "eventTime"), "{offset}");
+        }
+    }
+
+    #[test]
     fn parse_offset_accepts_valid_offsets() {
         assert_eq!(parse_offset("30d"), Some(Duration::days(30)));
         assert_eq!(parse_offset("1y"), Some(Duration::days(365)));
@@ -410,6 +434,13 @@ mod tests {
         assert_eq!(parse_offset("30あ"), None);
         assert_eq!(parse_offset("30x"), None);
         assert_eq!(parse_offset("d"), None); // no number
+    }
+
+    #[test]
+    fn parse_offset_rejects_zero_and_negative() {
+        for offset in ["0d", "0h", "-0m", "-5d", "-1y"] {
+            assert_eq!(parse_offset(offset), None, "{offset}");
+        }
     }
 
     #[test]

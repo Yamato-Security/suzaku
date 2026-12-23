@@ -16,7 +16,7 @@ use crate::core::errorlog::{log_error, log_warn};
 use crate::core::log_source::{LogSource, is_match_service};
 use crate::core::summary::DetectionSummary;
 use crate::core::timeline_writer::{OutputContext, event_timestamp, write_record};
-use crate::core::util::p;
+use crate::core::util::{fatal_error, p};
 use crate::option::cli::{FileDateOption, TimeOption, TimelineOptions};
 use crate::option::timefiler::{filter_by_time, filter_file_by_date_path};
 use bytesize::ByteSize;
@@ -39,38 +39,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::{fs, io};
 
-/// Scan one log file. An `Err` means the file could not be read as a log at all, so it must not
-/// be counted as scanned.
-#[allow(clippy::too_many_arguments)]
-pub fn scan_file<'a>(
-    f: &PathBuf,
-    context: &mut OutputContext<'a>,
-    summary: &mut DetectionSummary,
-    options: &TimelineOptions,
-    rules: &Vec<&Rule>,
-    matched_correlation: &mut Vec<TimestampedEvent<'a>>,
-    correlation_engine: &'a CorrelationEngine,
-    log: &LogSource,
-) -> Result<(), Box<dyn Error>> {
-    let path_str = f.display().to_string();
-    let events = if path_str.ends_with(".csv") {
-        load_csv_events(&get_content(f)?, log, &path_str)?
-    } else if path_str.ends_with(".parquet") {
-        load_parquet_events(f)?
-    } else {
-        load_json_from_file(&get_content(f)?, log)?
-    };
-    let events = normalize_events(events, log);
-    detect_events(
-        &events,
-        context,
-        summary,
-        options,
-        rules,
-        matched_correlation,
-        correlation_engine,
-    );
-    Ok(())
+/// Read a single -f input before creating any output, including when --clobber is set.
+/// A broken input is fatal here. Directory scans can still skip individual files.
+pub fn read_input_file(f: &PathBuf, log: &LogSource, no_color: bool) -> Vec<Value> {
+    load_events_from_file(f, log)
+        .unwrap_or_else(|e| fatal_error(no_color, &format!("Could not read {}: {e}", f.display())))
 }
 
 /// Scan every log file under `d`, returning how many files were read (recorded in the DuckDB
@@ -1060,7 +1033,7 @@ fn azure_records(value: Value) -> Vec<Value> {
     }
 }
 
-fn detect_events<'a>(
+pub(super) fn detect_events<'a>(
     events: &[Value],
     context: &mut OutputContext<'a>,
     summary: &mut DetectionSummary,
@@ -1411,80 +1384,40 @@ fn load_parquet_events_capped(
     Ok(events)
 }
 
-/// Load AWS events from one file of any supported format (json/jsonl/gz/parquet/csv).
-pub fn load_aws_events_from_file(f: &PathBuf) -> Result<Vec<Value>, Box<dyn Error>> {
-    let path = f.display().to_string();
-    if path.ends_with(".parquet") {
-        load_parquet_events(f)
+fn load_events_from_file(f: &PathBuf, log: &LogSource) -> Result<Vec<Value>, Box<dyn Error>> {
+    let path = f.to_string_lossy();
+    let events = if path.ends_with(".parquet") {
+        load_parquet_events(f)?
     } else if path.ends_with(".csv") {
-        Ok(load_csv_events(&get_content(f)?, &LogSource::Aws, &path)?)
+        load_csv_events(&get_content(f)?, log, &path)?
     } else {
-        load_json_from_file(&get_content(f)?, &LogSource::Aws)
-    }
+        load_json_from_file(&get_content(f)?, log)?
+    };
+    Ok(normalize_events(events, log))
 }
 
-pub fn load_json_from_file(
-    log_contents: &str,
-    log: &LogSource,
-) -> Result<Vec<Value>, Box<dyn Error>> {
-    let mut events = Vec::new();
-    match log {
-        LogSource::Aws => {
-            let log_contents_trimmed = log_contents
-                .strip_prefix('\u{FEFF}')
-                .unwrap_or(log_contents);
-            match serde_json::from_str::<Value>(log_contents_trimmed) {
-                // Array, `{ "Records": [...] }` batch, or a single event object.
-                Ok(json_value) => events.extend(aws_records(json_value)),
-                Err(_) => {
-                    // Fall back to JSONL (each line may itself be a `Records` batch).
-                    log_contents.lines().for_each(|line| {
-                        if let Ok(json_value) = serde_json::from_str::<Value>(line) {
-                            events.extend(aws_records(json_value));
-                        }
-                    });
-                }
-            }
-        }
-        LogSource::Azure => {
-            let log_contents_trimmed = log_contents
-                .strip_prefix('\u{FEFF}')
-                .unwrap_or(log_contents);
-            let json_value: Result<Value, _> = serde_json::from_str(log_contents_trimmed);
-            match json_value {
-                // Array, `{ records|value: [...] }` batch envelope, or a single record.
-                Ok(json_value) => events.extend(azure_records(json_value)),
-                Err(_) => {
-                    // Fall back to JSONL (each line may itself be a `records` batch).
-                    log_contents.lines().for_each(|line| {
-                        if let Ok(json_value) = serde_json::from_str::<Value>(line) {
-                            events.extend(azure_records(json_value));
-                        }
-                    });
-                }
-            }
-        }
-        LogSource::Gws => {
-            let log_contents_trimmed = log_contents
-                .strip_prefix('\u{FEFF}')
-                .unwrap_or(log_contents);
-            match serde_json::from_str::<Value>(log_contents_trimmed) {
-                // Array, `activities.list` response page, or one activity.
-                Ok(json_value) => events.extend(gws_records(json_value)),
-                Err(_) => {
-                    // Fall back to JSONL (each line may itself be any of those shapes).
-                    log_contents.lines().for_each(|line| {
-                        if let Ok(json_value) = serde_json::from_str::<Value>(line) {
-                            events.extend(gws_records(json_value));
-                        }
-                    });
-                }
-            }
-        }
-
-        _ => {}
+fn load_json_from_file(contents: &str, log: &LogSource) -> Result<Vec<Value>, Box<dyn Error>> {
+    let records = match log {
+        LogSource::Aws => aws_records,
+        LogSource::Azure => azure_records,
+        LogSource::Gws => gws_records,
+        LogSource::All => return Ok(Vec::new()),
+    };
+    let contents = contents.strip_prefix('\u{FEFF}').unwrap_or(contents);
+    let error = match serde_json::from_str::<Value>(contents) {
+        Ok(value) => return Ok(records(value)),
+        Err(e) => e,
+    };
+    // JSONL can contain a mix of valid and damaged rows. A valid empty batch counts
+    // as a document, but a file containing only broken JSON is a read failure.
+    let mut rows = contents
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .peekable();
+    if rows.peek().is_none() && !contents.trim().is_empty() {
+        return Err(error.into());
     }
-    Ok(events)
+    Ok(rows.flat_map(records).collect())
 }
 
 /// Read one json/jsonl/csv/gz file given with `-f`. A read failure (permissions, non-UTF-8
@@ -1550,7 +1483,7 @@ mod tests {
             ),
         ] {
             let mut geo = None;
-            let profile = load_profile(&log, &geo, true);
+            let profile = load_profile(&log, &geo, true).unwrap();
             let config = OutputConfig::new(true, false, false, false);
             let mut context = OutputContext::new(&profile, &mut geo, &config, Writers::new(), &[]);
             let mut summary = DetectionSummary::default();
@@ -2075,7 +2008,7 @@ mod tests {
         use chrono::{TimeZone, Utc};
         use sigma_rust::event_from_json;
 
-        let profile = load_profile(&LogSource::Gws, &None, true);
+        let profile = load_profile(&LogSource::Gws, &None, true).unwrap();
         let (_, spec) = profile.iter().find(|(k, _)| k == "Timestamp").unwrap();
         let event = event_from_json(
             r#"{"kind":"admin#reports#activity","id":{"applicationName":"admin","time":"2024-01-02T03:04:05.678Z"}}"#,
@@ -2227,7 +2160,8 @@ mod tests {
 
     #[test]
     fn console_csv_rows_become_cloudtrail_records() {
-        let events = load_aws_events_from_file(&PathBuf::from(CONSOLE_CSV_FIXTURE)).unwrap();
+        let events =
+            load_events_from_file(&PathBuf::from(CONSOLE_CSV_FIXTURE), &LogSource::Aws).unwrap();
         assert_eq!(events.len(), 5);
         assert_eq!(
             events[0],
@@ -2276,7 +2210,8 @@ detection:
 "#,
         )
         .unwrap();
-        let events = load_aws_events_from_file(&PathBuf::from(CONSOLE_CSV_FIXTURE)).unwrap();
+        let events =
+            load_events_from_file(&PathBuf::from(CONSOLE_CSV_FIXTURE), &LogSource::Aws).unwrap();
         assert!(events[0].get("errorCode").is_none());
         let matched: Vec<bool> = events[..2]
             .iter()
@@ -2287,7 +2222,8 @@ detection:
 
     #[test]
     fn console_csv_root_user_gets_root_identity_type() {
-        let events = load_aws_events_from_file(&PathBuf::from(CONSOLE_CSV_FIXTURE)).unwrap();
+        let events =
+            load_events_from_file(&PathBuf::from(CONSOLE_CSV_FIXTURE), &LogSource::Aws).unwrap();
         assert_eq!(events[2]["userIdentity"]["userName"], "root");
         assert_eq!(events[2]["userIdentity"]["type"], "Root");
         // Nobody else is given a type: the CSV does not say what it is.
@@ -2478,7 +2414,7 @@ detection:
         assert_eq!(scanned, 1, "only the console CSV is a scanned file");
         assert_eq!(processed, 5);
         // The single-file path reports the same file as a failure instead of an empty success.
-        assert!(load_aws_events_from_file(&dir.path().join("ual.csv")).is_err());
+        assert!(load_events_from_file(&dir.path().join("ual.csv"), &LogSource::Aws).is_err());
     }
 
     #[test]
@@ -2489,44 +2425,36 @@ detection:
         let missing = dir.path().join("missing");
         for ext in ["json", "jsonl", "json.gz", "csv"] {
             let path = missing.with_extension(ext);
-            assert!(load_aws_events_from_file(&path).is_err(), "{ext}");
+            assert!(
+                load_events_from_file(&path, &LogSource::Aws).is_err(),
+                "{ext}"
+            );
         }
         let unknown = dir.path().join("events.txt");
         fs::write(&unknown, "{}").unwrap();
-        assert!(load_aws_events_from_file(&unknown).is_err());
+        assert!(load_events_from_file(&unknown, &LogSource::Aws).is_err());
         // A read failure must not be reported as "not a console CSV".
-        let err = load_aws_events_from_file(&missing.with_extension("csv")).unwrap_err();
+        let err =
+            load_events_from_file(&missing.with_extension("csv"), &LogSource::Aws).unwrap_err();
         assert!(err.downcast_ref::<io::Error>().is_some(), "{err}");
     }
 
     #[test]
-    fn scan_file_fails_on_unrecognized_csv_and_succeeds_on_console_csv() {
-        // `aws-ct-timeline -f` counts the file as scanned only when `scan_file` succeeds.
-        use crate::core::timeline_writer::{OutputConfig, Writers};
-        use crate::core::util::load_profile;
+    fn malformed_json_is_distinct_from_an_empty_batch_or_partially_readable_jsonl() {
+        for log in [LogSource::Aws, LogSource::Azure, LogSource::Gws] {
+            assert!(load_json_from_file("{broken\nnot json", &log).is_err());
+            assert!(load_json_from_file("[]", &log).unwrap().is_empty());
+            assert!(load_json_from_file("broken\n[]", &log).unwrap().is_empty());
+        }
+    }
 
+    #[test]
+    fn single_input_rejects_unrecognized_csv_and_accepts_console_csv() {
         let dir = tempfile::tempdir().unwrap();
         let ual = dir.path().join("ual.csv");
         fs::write(&ual, "RecordType,AuditData\nx,{}\n").unwrap();
-        let mut geo = None;
-        let profile = load_profile(&LogSource::Aws, &geo, true);
-        let config = OutputConfig::new(true, false, false, false);
-        let mut context = OutputContext::new(&profile, &mut geo, &config, Writers::new(), &[]);
-        let mut summary = DetectionSummary::default();
-        let options = TimelineOptions::default();
-        let engine = CorrelationEngine::new();
-        let mut matched_correlation = Vec::new();
         for (path, ok) in [(ual, false), (PathBuf::from(CONSOLE_CSV_FIXTURE), true)] {
-            let result = scan_file(
-                &path,
-                &mut context,
-                &mut summary,
-                &options,
-                &vec![],
-                &mut matched_correlation,
-                &engine,
-                &LogSource::Aws,
-            );
+            let result = load_events_from_file(&path, &LogSource::Aws);
             assert_eq!(result.is_ok(), ok, "{}", path.display());
         }
     }

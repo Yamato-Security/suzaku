@@ -2029,6 +2029,7 @@ dependencies = [
  "termcolor",
  "terminal_size",
  "ureq",
+ "yaml_serde",
 ]
 
 [[package]]

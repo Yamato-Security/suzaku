@@ -13,7 +13,7 @@
 
 use crate::option::ct_fields::parse_field_name;
 use crate::option::timefiler::parse_offset;
-use chrono::{DateTime, NaiveDate};
+use chrono::{DateTime, NaiveDate, Utc};
 use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
@@ -50,7 +50,11 @@ fn parse_time_bound(s: &str) -> Result<String, String> {
 fn parse_time_offset(s: &str) -> Result<String, String> {
     parse_offset(s)
         .map(|_| s.to_string())
-        .ok_or_else(|| format!("'{s}' is not a valid time offset (e.g. 1y, 3M, 30d, 24h, 30m)"))
+        .ok_or_else(|| {
+            format!(
+                "'{s}' is not a valid time offset: use a number greater than 0 and a unit (e.g. 1y, 3M, 30d, 24h, 30m)"
+            )
+        })
 }
 
 /// Output file formats selectable via `-t, --output-type`. Any subset can be written at once.
@@ -104,6 +108,44 @@ pub struct TimeOption {
     /// Scan recent events based on an offset (ex: 1y, 3M, 30d, 24h, 30m)
     #[arg(help_heading = Some("Filtering"), long = "time-offset", value_name = "OFFSET", value_parser = parse_time_offset, conflicts_with = "timeline_start", display_order = 212)]
     pub time_offset: Option<String>,
+}
+
+impl TimeOption {
+    /// Reject a time range that no event can fall into. clap validates each option on its own, so
+    /// a start after the end was accepted and every event was silently dropped during the scan.
+    pub fn validate(&self) -> Result<(), String> {
+        let parse = |bound: &Option<String>| {
+            bound
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        };
+        let Some(end) = parse(&self.timeline_end) else {
+            return Ok(());
+        };
+        if let Some(start) = parse(&self.timeline_start)
+            && start > end
+        {
+            return Err(format!(
+                "--timeline-start ({}) must not be after --timeline-end ({}).",
+                start.to_rfc3339(),
+                end.to_rfc3339()
+            ));
+        }
+        // `--time-offset` conflicts with `--timeline-start` only, so it can be combined with an
+        // end that is older than the offset reaches.
+        if let Some(offset) = &self.time_offset
+            && let Some(duration) = parse_offset(offset)
+            && Utc::now()
+                .checked_sub_signed(duration)
+                .is_some_and(|start| start > end)
+        {
+            return Err(format!(
+                "--time-offset ({offset}) starts after --timeline-end ({}).",
+                end.to_rfc3339()
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Args, Clone, Debug, Default)]
@@ -377,4 +419,72 @@ pub enum Commands {
         #[clap(flatten)]
         common_opt: CommonOptions,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn time_option(start: Option<&str>, end: Option<&str>, offset: Option<&str>) -> TimeOption {
+        TimeOption {
+            timeline_start: start.map(String::from),
+            timeline_end: end.map(String::from),
+            time_offset: offset.map(String::from),
+        }
+    }
+
+    #[test]
+    fn time_option_rejects_a_start_after_the_end() {
+        let opt = time_option(
+            Some("2024-12-31T00:00:00Z"),
+            Some("2024-01-01T00:00:00Z"),
+            None,
+        );
+        assert!(opt.validate().is_err());
+    }
+
+    // The instants are compared, not the strings: 01:00+09:00 is 16:00Z on the day before.
+    #[test]
+    fn time_option_compares_bounds_across_utc_offsets() {
+        let start = "2024-01-02T01:00:00+09:00";
+        let end = "2024-01-01T20:00:00Z";
+        assert!(time_option(Some(start), Some(end), None).validate().is_ok());
+        assert!(
+            time_option(Some(end), Some(start), None)
+                .validate()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn time_option_accepts_ordered_equal_and_single_bounds() {
+        let (jan, dec) = ("2024-01-01T00:00:00Z", "2024-12-31T00:00:00Z");
+        for (start, end) in [
+            (Some(jan), Some(dec)),
+            (Some(jan), Some(jan)),
+            (Some(dec), None),
+            (None, Some(jan)),
+            (None, None),
+        ] {
+            let opt = time_option(start, end, None);
+            assert!(opt.validate().is_ok(), "{opt:?}");
+        }
+    }
+
+    #[test]
+    fn time_option_rejects_an_offset_that_starts_after_the_end() {
+        let end = Some("2024-01-01T00:00:00Z");
+        assert!(time_option(None, end, Some("1h")).validate().is_err());
+        assert!(time_option(None, end, Some("1000y")).validate().is_ok());
+        assert!(time_option(None, None, Some("1h")).validate().is_ok());
+    }
+
+    #[test]
+    fn time_offset_error_says_the_number_must_be_positive() {
+        assert!(parse_time_offset("30d").is_ok());
+        for offset in ["0d", "-5d"] {
+            let err = parse_time_offset(offset).unwrap_err();
+            assert!(err.contains("greater than 0"), "{err}");
+        }
+    }
 }

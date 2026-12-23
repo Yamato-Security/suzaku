@@ -14,9 +14,9 @@
 use crate::core::color::SuzakuColor::{Green, Red};
 use crate::core::duckdb_out::SuzakuMeta;
 use crate::core::log_source::LogSource;
-use crate::core::scan::{load_aws_events_from_file, process_events_from_dir};
+use crate::core::scan::{process_events_from_dir, read_input_file};
 use crate::core::timeline_writer::{OutputConfig, OutputContext, init_writers, write_record};
-use crate::core::util::{fatal_error, load_profile, output_path_info, p, report_unreadable_input};
+use crate::core::util::{fatal_error, load_profile, output_path_info, p};
 use crate::option::cli::{CommonOptions, SearchOptions};
 use crate::option::geoip::GeoIPSearch;
 use crate::option::timefiler::filter_by_time;
@@ -38,38 +38,16 @@ pub fn aws_search(options: &SearchOptions, common_opt: &CommonOptions) {
         if let Ok(geo) = res {
             geo_search = Some(geo);
         } else {
-            p(
-                Red.rdg(no_color),
-                "Could not find the appropriate MaxMind GeoIP .mmdb database files.\n",
-                true,
-            );
-            return;
-        }
-    }
-
-    let profile = load_profile(&LogSource::Aws, &geo_search, true);
-    let (writers, output_pathes) = init_writers(
-        options.output_opt.output.as_ref(),
-        &options.output_opt.output_types,
-        &profile,
-        SuzakuMeta::new("aws-ct-search").with_geoip(geo_search.is_some()),
-    )
-    .unwrap_or_else(|e| fatal_error(no_color, &e));
-    let config = OutputConfig::new(no_color, options.output_opt.raw_output, false, false);
-    let mut context =
-        OutputContext::new(&profile, &mut geo_search, &config, writers, &output_pathes);
-
-    for filter in &options.filter {
-        if !filter.contains(':') {
             fatal_error(
                 no_color,
-                &format!(
-                    "Invalid --filter '{filter}': expected FIELD:VALUE (e.g. eventName:ConsoleLogin)"
-                ),
+                "Could not find the appropriate MaxMind GeoIP .mmdb database files.",
             );
         }
     }
-    let filter_conditions = parse_filter_conditions(&options.filter);
+
+    // Reject invalid selectors before --clobber can open an existing report.
+    let filter_conditions =
+        parse_filter_conditions(&options.filter).unwrap_or_else(|e| fatal_error(no_color, &e));
 
     let regex_pattern = match options.regex.as_ref() {
         Some(pattern) => match Regex::new(pattern) {
@@ -97,6 +75,23 @@ detection:
     condition: selection
 level: informational";
     let rule = rule_from_yaml(sigma_rule_content).unwrap();
+
+    let profile = load_profile(&LogSource::Aws, &geo_search, true)
+        .unwrap_or_else(|e| fatal_error(no_color, &e));
+    let input = file
+        .as_ref()
+        .map(|f| read_input_file(f, &LogSource::Aws, no_color));
+    let (writers, output_pathes) = init_writers(
+        options.output_opt.output.as_ref(),
+        &options.output_opt.output_types,
+        options.output_opt.clobber,
+        &profile,
+        SuzakuMeta::new("aws-ct-search").with_geoip(geo_search.is_some()),
+    )
+    .unwrap_or_else(|e| fatal_error(no_color, &e));
+    let config = OutputConfig::new(no_color, options.output_opt.raw_output, false, false);
+    let mut context =
+        OutputContext::new(&profile, &mut geo_search, &config, writers, &output_pathes);
 
     context.write_header();
 
@@ -156,14 +151,9 @@ level: informational";
                 true,
             ),
         }
-    } else if let Some(f) = file {
-        match load_aws_events_from_file(f) {
-            Ok(events) => {
-                search_func(&events);
-                scanned_files = 1;
-            }
-            Err(e) => report_unreadable_input(no_color, f, &e),
-        }
+    } else if let Some(events) = input {
+        search_func(&events);
+        scanned_files = 1;
     }
 
     // Flush the writers and, when nothing matched, clean up the empty output files (mirrors the
@@ -178,15 +168,19 @@ level: informational";
     }
 }
 
-fn parse_filter_conditions(filters: &[String]) -> Vec<(String, String)> {
-    let mut conditions = Vec::new();
-    for filter in filters {
-        if let Some((field, value)) = filter.split_once(':') {
+fn parse_filter_conditions(filters: &[String]) -> Result<Vec<(String, String)>, String> {
+    filters
+        .iter()
+        .map(|filter| {
+            let (field, value) = filter.split_once(':')
+            .filter(|(field, _)| !field.trim().trim_start_matches('.').is_empty())
+            .ok_or_else(|| format!(
+                "Invalid --filter '{filter}': expected FIELD:VALUE (e.g. eventName:ConsoleLogin)"
+            ))?;
             let value = value.trim_matches('"').trim_matches('\'');
-            conditions.push((field.to_string(), value.to_string()));
-        }
-    }
-    conditions
+            Ok((field.to_string(), value.to_string()))
+        })
+        .collect()
 }
 
 fn matches_filters(event: &Value, filters: &[(String, String)]) -> bool {
@@ -265,7 +259,7 @@ mod tests {
             "nested.field:value".to_string(),
         ];
 
-        let conditions = parse_filter_conditions(&filters);
+        let conditions = parse_filter_conditions(&filters).unwrap();
 
         assert_eq!(conditions.len(), 3);
         assert_eq!(conditions[0].0, ".eventName");
@@ -278,7 +272,7 @@ mod tests {
     fn test_parse_filter_conditions_with_quotes() {
         let filters = vec![r#".userIdentity.arn:"arn:aws:iam::123456:user/test""#.to_string()];
 
-        let conditions = parse_filter_conditions(&filters);
+        let conditions = parse_filter_conditions(&filters).unwrap();
 
         assert_eq!(conditions.len(), 1);
         assert_eq!(conditions[0].0, ".userIdentity.arn");
@@ -397,7 +391,7 @@ mod tests {
     #[test]
     fn test_parse_filter_conditions_empty() {
         let filters: Vec<String> = vec![];
-        let conditions = parse_filter_conditions(&filters);
+        let conditions = parse_filter_conditions(&filters).unwrap();
         assert_eq!(conditions.len(), 0);
     }
 
@@ -461,13 +455,13 @@ mod tests {
 
     #[test]
     fn test_parse_filter_invalid_format() {
-        let filters = vec!["invalidformat".to_string(), "another:valid:one".to_string()];
-
-        let conditions = parse_filter_conditions(&filters);
-
-        // Only the valid one with a colon should be parsed
-        assert_eq!(conditions.len(), 1);
-        assert_eq!(conditions[0].0, "another");
-        assert_eq!(conditions[0].1, "valid:one");
+        for invalid in ["invalidformat", ":value", ".:value"] {
+            let filters = vec!["another:valid:one".to_string(), invalid.to_string()];
+            assert!(
+                parse_filter_conditions(&filters)
+                    .unwrap_err()
+                    .contains(invalid)
+            );
+        }
     }
 }

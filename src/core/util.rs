@@ -19,15 +19,28 @@ use bytesize::ByteSize;
 use csv::Writer;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::{fs, io};
 use termcolor::{BufferWriter, Color, ColorChoice, ColorSpec, WriteColor};
 
-pub fn get_writer(output: &Option<PathBuf>) -> Result<Writer<Box<dyn Write>>, String> {
+// Existence checks alone cannot stop a concurrent export from winning the race
+// between validation and open. Require an exclusive create unless -C was given.
+pub fn create_output_file(path: &std::path::Path, clobber: bool) -> Result<File, String> {
+    let file = if clobber {
+        File::create(path)
+    } else {
+        File::create_new(path)
+    };
+    file.map_err(|e| format!("Cannot write to output file {}: {e}", path.display()))
+}
+
+pub fn get_writer(
+    output: &Option<PathBuf>,
+    clobber: bool,
+) -> Result<Writer<Box<dyn Write>>, String> {
     let wtr: Writer<Box<dyn io::Write>> = if let Some(output) = output {
-        let file = fs::File::create(output)
-            .map_err(|e| format!("Cannot write to output file {}: {e}", output.display()))?;
+        let file = create_output_file(output, clobber)?;
         Writer::from_writer(Box::new(file))
     } else {
         Writer::from_writer(Box::new(io::stdout()))
@@ -35,14 +48,38 @@ pub fn get_writer(output: &Option<PathBuf>) -> Result<Writer<Box<dyn Write>>, St
     Ok(wtr)
 }
 
-pub fn get_json_writer(output: &Option<PathBuf>) -> Result<BufWriter<Box<dyn Write>>, String> {
+pub fn get_json_writer(
+    output: &Option<PathBuf>,
+    clobber: bool,
+) -> Result<BufWriter<Box<dyn Write>>, String> {
     if let Some(output) = output {
-        let file = File::create(output)
-            .map_err(|e| format!("Cannot write to output file {}: {e}", output.display()))?;
+        let file = create_output_file(output, clobber)?;
         Ok(BufWriter::new(Box::new(file)))
     } else {
         Ok(BufWriter::new(Box::new(std::io::stdout())))
     }
+}
+
+/// Write a complete metrics or summary export and propagate both write and flush errors.
+pub fn write_json_records(
+    path: &std::path::Path,
+    records: &[impl serde::Serialize],
+    lines: bool,
+    clobber: bool,
+) -> Result<(), String> {
+    let mut writer = BufWriter::new(create_output_file(path, clobber)?);
+    let mut write = || -> io::Result<()> {
+        if lines {
+            for record in records {
+                serde_json::to_writer(&mut writer, record)?;
+                writer.write_all(b"\n")?;
+            }
+        } else {
+            serde_json::to_writer_pretty(&mut writer, records)?;
+        }
+        writer.flush()
+    };
+    write().map_err(|e| format!("Cannot write to output file {}: {e}", path.display()))
 }
 
 /// Neutralizes CSV/spreadsheet formula injection (CWE-1236) for a single field.
@@ -76,16 +113,6 @@ pub fn sanitize_csv_field(field: &str) -> String {
 /// they all honor `--no-color`.
 pub fn error_msg(no_color: bool, msg: &str) {
     p(Red.rdg(no_color), msg, true);
-}
-
-/// Reports that the single input file given with `-f` could not be read as a log. Unlike a
-/// skipped file in a `-d` scan this stays on the terminal as well as going to the error log: the
-/// run has nothing else to process, so hiding it in a file would leave an empty result with no
-/// visible reason.
-pub fn report_unreadable_input(no_color: bool, path: &std::path::Path, e: &dyn std::fmt::Display) {
-    let msg = format!("Could not read {}: {e}", path.display());
-    log_error(&msg);
-    error_msg(no_color, &msg);
 }
 
 /// Prints a fatal error in red and exits with a non-zero status, so that
@@ -209,13 +236,17 @@ pub fn load_profile(
     log: &LogSource,
     geo_search: &Option<GeoIPSearch>,
     skip_sigma: bool,
-) -> Vec<(String, String)> {
-    let file = File::open(log.profile_path()).expect("Unable to open profile file");
-    let reader = BufReader::new(file);
+) -> Result<Vec<(String, String)>, String> {
+    let path = log.profile_path();
+    let contents = fs::read_to_string(path).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            format!("Profile file does not exist: {path}")
+        } else {
+            format!("Could not read profile file {path}: {e}")
+        }
+    })?;
     let mut profile = vec![];
-
-    for line in reader.lines() {
-        let line = line.expect("Unable to read line");
+    for line in contents.lines() {
         let parts: Vec<&str> = line.splitn(2, ':').collect();
         if parts.len() == 2 {
             let key = parts[0].trim();
@@ -231,7 +262,10 @@ pub fn load_profile(
             }
         }
     }
-    profile
+    if profile.is_empty() {
+        return Err(format!("No usable fields in profile file {path}"));
+    }
+    Ok(profile)
 }
 
 #[cfg(test)]
@@ -261,12 +295,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn output_creation_requires_explicit_clobber_even_after_preflight() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("result.json");
+        fs::write(&path, "existing").unwrap();
+        assert!(create_output_file(&path, false).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "existing");
+        assert!(create_output_file(&path, true).is_ok());
+        assert_eq!(fs::metadata(path).unwrap().len(), 0);
+    }
+
     // An unwritable --output path must yield a clean error, not a panic (issue #149, case 3).
     #[test]
     fn get_writer_errors_on_unwritable_output_path() {
         let dir = tempfile::tempdir().unwrap();
         let bad = dir.path().join("missing_subdir").join("out.csv");
-        match get_writer(&Some(bad)) {
+        match get_writer(&Some(bad), false) {
             Ok(_) => panic!("expected an error for an unwritable output path"),
             Err(e) => assert!(e.contains("Cannot write to output file"), "got: {e}"),
         }
@@ -276,7 +321,7 @@ mod tests {
     fn get_json_writer_errors_on_unwritable_output_path() {
         let dir = tempfile::tempdir().unwrap();
         let bad = dir.path().join("missing_subdir").join("out.json");
-        match get_json_writer(&Some(bad)) {
+        match get_json_writer(&Some(bad), false) {
             Ok(_) => panic!("expected an error for an unwritable output path"),
             Err(e) => assert!(e.contains("Cannot write to output file"), "got: {e}"),
         }
@@ -284,7 +329,7 @@ mod tests {
 
     #[test]
     fn writers_default_to_stdout_when_no_output() {
-        assert!(get_writer(&None).is_ok());
-        assert!(get_json_writer(&None).is_ok());
+        assert!(get_writer(&None, false).is_ok());
+        assert!(get_json_writer(&None, false).is_ok());
     }
 }

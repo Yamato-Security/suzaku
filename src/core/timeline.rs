@@ -11,26 +11,23 @@
 // PARTICULAR PURPOSE, QUIET ENJOYMENT, OR NON-INFRINGEMENT. See the RPL for specific language
 // governing rights and limitations under the RPL.
 
-use crate::core::color::SuzakuColor::{Green, Red};
+use crate::core::color::SuzakuColor::Green;
 use crate::core::duckdb_out::SuzakuMeta;
-use crate::core::errorlog::log_error;
 use crate::core::log_source::LogSource;
 use crate::core::rules;
-use crate::core::scan::{append_summary_data, scan_directory, scan_file};
+use crate::core::scan::{append_summary_data, detect_events, read_input_file, scan_directory};
 use crate::core::summary::{DetectionSummary, print_detected_rule_authors, print_summary};
 use crate::core::timeline_writer::{
     OutputConfig, OutputContext, correlation_timestamp, init_writers, write_correlation_record,
     write_record,
 };
-use crate::core::util::{fatal_error, load_profile, output_path_info, p, report_unreadable_input};
+use crate::core::util::{fatal_error, load_profile, output_path_info, p};
 use crate::option::cli::{CommonOptions, TimelineOptions};
 use crate::option::geoip::GeoIPSearch;
 use chrono::{DateTime, Utc};
 use num_format::{Locale, ToFormattedString};
 use serde_json::Value;
-use sigma_rust::{
-    CorrelationEngine, Rule, SigmaCorrelationRule, TimestampedEvent, parse_rules_from_yaml,
-};
+use sigma_rust::{CorrelationEngine, Rule, SigmaCorrelationRule, TimestampedEvent};
 use std::collections::{HashMap, HashSet};
 use terminal_size::{Width, terminal_size};
 
@@ -42,15 +39,14 @@ pub fn make_timeline(options: &TimelineOptions, common_opt: &CommonOptions, log:
         if let Ok(geo) = res {
             geo_search = Some(geo);
         } else {
-            p(
-                Red.rdg(no_color),
-                "Could not find the appropriate MaxMind GeoIP .mmdb database files.\n",
-                true,
+            fatal_error(
+                no_color,
+                "Could not find the appropriate MaxMind GeoIP .mmdb database files.",
             );
-            return;
         }
     }
-    let profile = load_profile(&log, &geo_search, false);
+    let profile =
+        load_profile(&log, &geo_search, false).unwrap_or_else(|e| fatal_error(no_color, &e));
     let rules: Vec<Rule> = rules::load_rules_from_dir(&options.rules, &log);
     // Skip rules listed in <rules-dir>/config/<log>_ignore_rule_list.txt (superseded/duplicate
     // rules that stay in the repo but should not be loaded).
@@ -60,58 +56,17 @@ pub fn make_timeline(options: &TimelineOptions, common_opt: &CommonOptions, log:
     let rules: Vec<Rule> = rules::filter_ignored_rules(rules, &ignore_ids);
     let ignored_rule_count = loaded_rule_count - rules.len();
     let rules = rules::filter_rules_by_level(&rules, &options.min_level);
-    let correlation_rules = rules::load_correlation_yamls_from_dir(&options.rules);
-    if rules.is_empty() && correlation_rules.is_empty() {
-        p(
-            Red.rdg(no_color),
-            "Suzaku could not load any rules. Please download the rules with the update-rules command.\n",
-            true,
+    let rules::Correlations {
+        engine: correlation_engine,
+        loaded: total_correlation_rules,
+        ignored: ignored_correlation_count,
+    } = rules::Correlations::load(&options.rules, &log, &ignore_ids)
+        .unwrap_or_else(|e| fatal_error(no_color, &e));
+    if rules.is_empty() && total_correlation_rules == 0 {
+        fatal_error(
+            no_color,
+            "Suzaku could not load any rules for this log source. Check the rules, ignore list and minimum level.",
         );
-        return;
-    }
-    let mut correlation_engine = CorrelationEngine::new();
-    let mut total_correlation_rules = 0;
-    let mut ignored_correlation_count = 0;
-    for yaml in &correlation_rules {
-        match parse_rules_from_yaml(yaml.as_str()) {
-            Ok(rules) => {
-                let (correlation_rules, base_rules) = rules;
-                let total_base_rules = base_rules.len();
-                let mut added_base_rules = 0;
-                for (name, rule) in base_rules {
-                    // Skip ignore-listed base rules; the correlation that depends on them is
-                    // then skipped too (added_base_rules never reaches total_base_rules).
-                    if rules::is_ignored(rule.id.as_deref(), &ignore_ids) {
-                        ignored_correlation_count += 1;
-                        continue;
-                    }
-                    if let Some(ref service) = rule.logsource.service
-                        && log.supported_services().contains(&service.as_str())
-                    {
-                        correlation_engine.add_base_rule(name, rule);
-                        added_base_rules += 1;
-                    }
-                }
-                for rule in correlation_rules {
-                    if rules::is_ignored(rule.id.as_deref(), &ignore_ids) {
-                        ignored_correlation_count += 1;
-                        continue;
-                    }
-                    if added_base_rules == total_base_rules {
-                        correlation_engine.add_correlation_rule(rule);
-                        total_correlation_rules += 1;
-                    }
-                }
-            }
-            Err(e) => {
-                p(
-                    Red.rdg(no_color),
-                    &format!("Error parsing correlation rule: {e}"),
-                    true,
-                );
-                return;
-            }
-        }
     }
 
     p(Green.rdg(no_color), "Total detection rules: ", false);
@@ -138,9 +93,15 @@ pub fn make_timeline(options: &TimelineOptions, common_opt: &CommonOptions, log:
         .with_localtime(options.localtime)
         .with_geoip(geo_search.is_some())
         .with_rules(&options.rules, rules.len() + total_correlation_rules);
+    let input = options
+        .input_opt
+        .filepath
+        .as_ref()
+        .map(|f| read_input_file(f, &log, no_color));
     let (writers, output_pathes) = init_writers(
         options.output_opt.output.as_ref(),
         &options.output_opt.output_types,
+        options.output_opt.clobber,
         &profile,
         meta,
     )
@@ -168,23 +129,17 @@ pub fn make_timeline(options: &TimelineOptions, common_opt: &CommonOptions, log:
             &correlation_engine,
             &log,
         )
-    } else if let Some(f) = &options.input_opt.filepath {
-        match scan_file(
-            f,
+    } else if let Some(events) = input {
+        detect_events(
+            &events,
             &mut context,
             &mut summary,
             options,
             &rules,
             &mut matched_correlation,
             &correlation_engine,
-            &log,
-        ) {
-            Ok(()) => 1,
-            Err(e) => {
-                report_unreadable_input(no_color, f, &e);
-                0
-            }
-        }
+        );
+        1
     } else {
         0
     };
@@ -194,7 +149,8 @@ pub fn make_timeline(options: &TimelineOptions, common_opt: &CommonOptions, log:
         &mut summary,
         &mut matched_correlation,
         &correlation_engine,
-    );
+    )
+    .unwrap_or_else(|e| fatal_error(no_color, &e));
 
     context.set_scan_stats(
         Some(scanned_files as i64),
@@ -240,44 +196,38 @@ fn process_correlation_events(
     summary: &mut DetectionSummary,
     matched_correlation: &mut Vec<TimestampedEvent>,
     correlation_engine: &CorrelationEngine,
-) -> bool {
-    let results = correlation_engine.process_events(matched_correlation);
-    match results {
-        Ok(results) => {
-            // Overlapping windows can reference the same base hit. Use the identity
-            // of the borrowed hit so distinct input records with equal fields survive.
-            let mut generated = HashSet::new();
-            for res in results.iter() {
-                let rule = res.rule;
-                if res.matched {
-                    let generate = rule.correlation.generate.unwrap_or(false);
-                    for &event in &res.events {
-                        if generate {
-                            if !generated.insert(std::ptr::from_ref(event)) {
-                                continue;
-                            }
-                            write_record(&event.event, &Value::Null, Some(event.rule), context);
-                        }
-                        // `event_with_hits` is not touched here: these events were already
-                        // counted once in the scan pass (they matched a base rule there), and a
-                        // single event reaches this loop once per firing correlation result it
-                        // belongs to, so incrementing here double-counted it.
-                        append_summary_data(summary, &event.event, event.rule, generate, context);
+) -> Result<(), String> {
+    let results = correlation_engine
+        .process_events(matched_correlation)
+        .map_err(|e| format!("Error processing correlation events: {e}"))?;
+    // Overlapping windows can reference the same base hit. Use the identity
+    // of the borrowed hit so distinct input records with equal fields survive.
+    let mut generated = HashSet::new();
+    for res in results.iter() {
+        let rule = res.rule;
+        if res.matched {
+            let generate = rule.correlation.generate.unwrap_or(false);
+            for &event in &res.events {
+                if generate {
+                    if !generated.insert(std::ptr::from_ref(event)) {
+                        continue;
                     }
-                    // One representative instant per result, shared by the row, the summary
-                    // and the `--sort` position so they cannot disagree.
-                    let timestamp = correlation_timestamp(&res.events);
-                    write_correlation_record(&res.events, rule, timestamp, context);
-                    record_correlation_summary(summary, rule, timestamp);
+                    write_record(&event.event, &Value::Null, Some(event.rule), context);
                 }
+                // `event_with_hits` is not touched here: these events were already
+                // counted once in the scan pass (they matched a base rule there), and a
+                // single event reaches this loop once per firing correlation result it
+                // belongs to, so incrementing here double-counted it.
+                append_summary_data(summary, &event.event, event.rule, generate, context);
             }
-        }
-        Err(e) => {
-            log_error(&format!("Error processing correlation events: {e}"));
-            return true;
+            // One representative instant per result, shared by the row, the summary
+            // and the `--sort` position so they cannot disagree.
+            let timestamp = correlation_timestamp(&res.events);
+            write_correlation_record(&res.events, rule, timestamp, context);
+            record_correlation_summary(summary, rule, timestamp);
         }
     }
-    false
+    Ok(())
 }
 
 /// Adds one fired correlation result to the summary: its author, its level, and a detection on
@@ -338,7 +288,7 @@ mod tests {
     fn cloudtrail_sliding_windows_keep_each_generated_login_once() {
         use crate::core::timeline_writer::Writers;
 
-        let (correlations, bases) = parse_rules_from_yaml(
+        let (correlations, bases) = sigma_rust::parse_rules_from_yaml(
             r#"title: Repeated login
 level: high
 correlation:
@@ -382,29 +332,23 @@ detection:
         )
         .unwrap();
         let mut geo = None;
-        let profile = load_profile(&LogSource::Aws, &geo, false);
+        let profile = load_profile(&LogSource::Aws, &geo, false).unwrap();
         let config = OutputConfig::new(true, false, false, false);
         let mut context = OutputContext::new(&profile, &mut geo, &config, Writers::new(), &[]);
         let mut summary = DetectionSummary::default();
         let mut hits = Vec::new();
-        scan_file(
-            &path,
+        let events = read_input_file(&path, &LogSource::Aws, true);
+        detect_events(
+            &events,
             &mut context,
             &mut summary,
             &TimelineOptions::default(),
             &vec![],
             &mut hits,
             &engine,
-            &LogSource::Aws,
-        )
-        .unwrap();
+        );
         assert_eq!(hits.len(), 6);
-        assert!(!process_correlation_events(
-            &mut context,
-            &mut summary,
-            &mut hits,
-            &engine
-        ));
+        process_correlation_events(&mut context, &mut summary, &mut hits, &engine).unwrap();
         assert_eq!(summary.level_with_hits["high"]["Repeated login"], 2);
         assert_eq!(summary.level_with_hits["low"]["Login"], 4);
         assert_eq!(summary.event_with_hits, 6);
