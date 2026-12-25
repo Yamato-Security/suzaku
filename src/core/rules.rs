@@ -60,7 +60,7 @@ impl Correlations {
         Ok(())
     }
 
-    // sigma-rust 0.7.4's bulk parser drops bad documents. Use real YAML document
+    // sigma-rust's bulk parser drops bad documents. Use real YAML document
     // boundaries and deserialize the same Sigma types directly so errors survive.
     fn add_file(
         &mut self,

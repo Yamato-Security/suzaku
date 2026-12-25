@@ -44,7 +44,13 @@ Among thousands of cloud API calls, Suzaku finds the attacks in the noise and gi
 timeline with only the events you need — plus summaries of attacker activity (source IPs,
 geo-location, regions, user agents) to pivot on.
 
-## 🆕 v3.2.0 — Christmas Release
+## 🆕 v3.2.1 — Christmas Release
+
+Suzaku now uses sigma-rust v0.7.5, whose faster literal matching leaves detection results
+unchanged. See the [changelog](https://yamato-security.github.io/suzaku/resources/changelog/)
+for details.
+
+## v3.2.0 — Christmas Release
 
 Scripts can now rely on exit code `1` when Suzaku rejects an input file, a time range or
 a rule configuration. Invalid search filters and regular expressions also leave existing

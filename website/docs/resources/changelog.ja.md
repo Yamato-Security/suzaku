@@ -3,6 +3,12 @@
 !!! info "情報"
     このページはプロジェクトの [`CHANGELOG.md`](https://github.com/Yamato-Security/suzaku/blob/main/CHANGELOG-Japanese.md) を反映したものです。ダウンロードは [リリースページ](https://github.com/Yamato-Security/suzaku/releases) をご覧ください。
 
+## 3.2.1 [2026/12/26] - Christmas Release
+
+**その他:**
+
+- [sigma-rustをv0.7.5](https://github.com/Yamato-Security/sigma-rust/releases/tag/v0.7.5)に更新した。リテラル値を1文字ずつのワイルドカード照合を使わずに比較し、`contains`の値やキーワードのリストを1回の走査で検索する。検知結果は変わらない。CloudTrailのルールの多くのように値全体を比較するルールの速度は変わらない。 (#216) (@YamatoSecurity)
+
 ## 3.2.0 [2026/12/25] - Christmas Release
 
 **バグ修正:**
