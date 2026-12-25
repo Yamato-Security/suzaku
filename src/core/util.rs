@@ -247,6 +247,11 @@ pub fn load_profile(
     })?;
     let mut profile = vec![];
     for line in contents.lines() {
+        // Skip comments such as the SPDX license header at the top of each profile.
+        // Otherwise `# SPDX-License-Identifier: RPL-1.5` becomes an output column.
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
         let parts: Vec<&str> = line.splitn(2, ':').collect();
         if parts.len() == 2 {
             let key = parts[0].trim();
@@ -271,6 +276,20 @@ pub fn load_profile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_profile_skips_comment_lines() {
+        // The bundled profiles start with an SPDX license header. It must not become a column.
+        for log in [LogSource::Aws, LogSource::Azure, LogSource::Gws] {
+            let profile = load_profile(&log, &None, false).unwrap();
+            assert_eq!(profile[0].0, "Timestamp", "{}", log.profile_path());
+            assert!(
+                profile.iter().all(|(key, _)| !key.starts_with('#')),
+                "{}: {profile:?}",
+                log.profile_path()
+            );
+        }
+    }
 
     #[test]
     fn sanitize_csv_field_neutralizes_formula_triggers() {
