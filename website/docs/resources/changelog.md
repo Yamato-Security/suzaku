@@ -20,7 +20,7 @@
 
 - The macOS and Linux binaries now retain their executable permissions when extracted from the release ZIP archives. The combined archive includes one complete checkout of the rules. (#209) (@YamatoSecurity)
 - Added regression tests for GeoIP enrichment in `aws-ct-metrics` and `aws-ct-summary`. (#211) (@and910805) (@YamatoSecurity)
-- Updated the bundled DuckDB engine to 2.0.1, aligned Arrow and Parquet on 60.2.0 and refreshed the remaining Rust dependencies. (@YamatoSecurity)
+- Updated the bundled DuckDB engine to 2.0.1. New exports keep the previous storage format so DuckDB 1.x clients can still open them. Aligned Arrow and Parquet on 60.2.0 and refreshed the other Rust dependencies. (@YamatoSecurity)
 
 ## 3.1.1 [2026/12/12] - Winter Release
 

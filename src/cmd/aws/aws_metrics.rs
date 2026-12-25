@@ -24,7 +24,6 @@ use crate::option::cli::{MetricsOptions, OutputFormat};
 use crate::option::geoip::GeoIPSearch;
 use crate::option::timefiler::filter_by_time;
 use comfy_table::{Cell, CellAlignment, Table};
-use duckdb::Connection;
 use serde::Serialize;
 use serde_json::Value;
 use sigma_rust::{Event, event_from_json};
@@ -464,8 +463,7 @@ fn write_duckdb_metrics(
     geo_enabled: bool,
     scan: ScanStats,
 ) -> Result<(), String> {
-    let conn = Connection::open(path)
-        .map_err(|e| format!("Cannot write to output file {}: {e}", path.display()))?;
+    let conn = duckdb_out::open_output(path)?;
 
     let timeline_columns = timeline_column_map();
     let mut rows: Vec<Vec<String>> = Vec::with_capacity(records.len());
@@ -571,6 +569,7 @@ fn print_tables(metrics: &Metrics, records: &[MetricRecord], geo_enabled: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use duckdb::Connection;
 
     fn metrics_from(fields: &[&str], events: &[&str], include_sts: bool) -> Metrics {
         let fields: Vec<String> = fields.iter().map(|f| f.to_string()).collect();

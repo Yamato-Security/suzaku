@@ -17,7 +17,7 @@
 
 - リリース用のZIPファイルを展開したときに、macOS版とLinux版のバイナリの実行権限が保持されるようにした。全プラットフォーム版をまとめたZIPファイルには、ルールのリポジトリ一式を1つだけ同梱するようにした。 (#209) (@YamatoSecurity)
 - `aws-ct-metrics` と `aws-ct-summary` でGeoIP情報が正しく付加されることを確認する回帰テストを追加した。 (#211) (@and910805) (@YamatoSecurity)
-- 内蔵のDuckDBを2.0.1に更新し、ArrowとParquetのバージョンを60.2.0に統一した。その他のRustの依存クレートも更新した。 (@YamatoSecurity)
+- 内蔵のDuckDBを2.0.1に更新した。新規に出力するファイルはDuckDB 1.xでも開けるように従来の保存形式を維持した。ArrowとParquetのバージョンを60.2.0に統一し、その他の依存クレートも更新した。 (@YamatoSecurity)
 
 ## 3.1.1 [2026/12/12] - Winter Release
 

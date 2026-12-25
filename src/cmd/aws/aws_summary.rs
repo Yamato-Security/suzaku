@@ -28,7 +28,6 @@ use crate::option::cli::{InputOption, OutputFormat};
 use crate::option::geoip::GeoIPSearch;
 use crate::option::timefiler::filter_by_time;
 use csv::ReaderBuilder;
-use duckdb::Connection;
 use itertools::Itertools;
 use num_format::{Locale, ToFormattedString};
 use serde::Serialize;
@@ -687,8 +686,7 @@ fn write_duckdb_summary(
     records: &[SummaryJsonRecord],
     geo_enabled: bool,
 ) -> Result<(), String> {
-    let conn = Connection::open(path)
-        .map_err(|e| format!("Cannot write to output file {}: {e}", path.display()))?;
+    let conn = duckdb_out::open_output(path)?;
 
     // Column expressions are shared between the three tables where the column means the same
     // thing, so a change to (say) how a timestamp is parsed cannot drift between them.
@@ -888,6 +886,7 @@ fn read_abused_aws_api_calls(file_path: &str) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use duckdb::Connection;
     use std::collections::HashMap;
     use tempfile::TempDir;
 
