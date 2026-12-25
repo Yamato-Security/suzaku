@@ -32,8 +32,9 @@ use chrono::Local;
 use duckdb::{Connection, params};
 use std::path::Path;
 
-/// DuckDB 2 defaults to its newest on-disk format. Use DuckDB 1.5's default
-/// for new files so analysts with 1.x clients can still open Suzaku exports.
+/// Pin new files to DuckDB 1.5's default on-disk format. It is already the default
+/// for the bundled 1.x engine, but DuckDB 2 writes its newest format unless told
+/// otherwise, so the pin keeps exports readable by 1.x clients after an engine upgrade.
 pub fn open_output(path: &Path) -> Result<Connection, String> {
     duckdb::Config::default()
         .with("storage_compatibility_version", "v0.10.2")

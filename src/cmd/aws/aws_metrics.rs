@@ -435,6 +435,7 @@ fn timeline_column_map() -> HashMap<String, String> {
     };
     profile
         .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
         .filter_map(|line| line.split_once(':'))
         .filter_map(|(column, source)| {
             // Only the entries fed by a CloudTrail path: `sigma.title` and friends come from the
