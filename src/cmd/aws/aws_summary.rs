@@ -969,16 +969,21 @@ mod tests {
             .collect()
     }
 
-    /// The GeoLite2 test databases resolve 89.160.20.112 in all three databases, to three
-    /// different values, and 1.0.0.1 in the ASN database only.
+    /// A missing ASN must not suppress an available city and country, or vice versa.
     #[test]
     fn geoip_is_appended_to_source_ips_only_with_the_flag() {
-        let addresses = ["1.0.0.1", "89.160.20.112", "cloudtrail.amazonaws.com"];
+        let addresses = [
+            "1.0.0.1",
+            "81.2.69.142",
+            "89.160.20.112",
+            "cloudtrail.amazonaws.com",
+        ];
 
         assert_eq!(
             summarized_src_ips(&addresses, Some(PathBuf::from("test_files/mmdb"))),
             [
                 "1.0.0.1 (Google Inc., -, -)",
+                "81.2.69.142 (-, London, United Kingdom)",
                 "89.160.20.112 (Bredband2 AB, Linköping, Sweden)",
                 // Not an IP address, so there is nothing to look up.
                 "cloudtrail.amazonaws.com",
