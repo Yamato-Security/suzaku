@@ -44,7 +44,14 @@ Among thousands of cloud API calls, Suzaku finds the attacks in the noise and gi
 timeline with only the events you need — plus summaries of attacker activity (source IPs,
 geo-location, regions, user agents) to pivot on.
 
-## 🆕 v3.1.1 — Winter Release
+## 🆕 v3.2.0 — Christmas Release
+
+Scripts can now rely on exit code `1` when Suzaku rejects an input file, a time range or
+a rule configuration. Invalid search filters and regular expressions also leave existing
+results intact, even with `--clobber`. See the
+[changelog](https://yamato-security.github.io/suzaku/resources/changelog/) for details.
+
+## v3.1.1 — Winter Release
 
 Correlation rules now use sliding time windows. For example, three failed console logins from
 the same IP at `12:04:58`, `12:04:59` and `12:05:00` now trigger “Many Failed Logins” even
