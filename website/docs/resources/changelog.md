@@ -3,6 +3,12 @@
 !!! info
     This page mirrors the project [`CHANGELOG.md`](https://github.com/Yamato-Security/suzaku/blob/main/CHANGELOG.md). See the [Releases page](https://github.com/Yamato-Security/suzaku/releases) for downloads.
 
+## 3.2.1 [2026/12/26] - Christmas Release
+
+**Other:**
+
+- Updated [sigma-rust to v0.7.5](https://github.com/Yamato-Security/sigma-rust/releases/tag/v0.7.5). It compares literal values without its character-by-character wildcard matcher and searches lists of `contains` values and keywords in one pass. Detection results are unchanged. Rules that compare whole values, like most CloudTrail rules, run at the same speed as before. (#216) (@YamatoSecurity)
+
 ## 3.2.0 [2026/12/25] - Christmas Release
 
 **Bug Fixes:**

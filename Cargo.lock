@@ -1945,9 +1945,10 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sigma-rust"
-version = "0.7.4"
-source = "git+https://github.com/Yamato-Security/sigma-rust?tag=v0.7.4#05e38ff74c46462550a9e94e2a76294c44380a67"
+version = "0.7.5"
+source = "git+https://github.com/Yamato-Security/sigma-rust?tag=v0.7.5#955a8f708ccc12574903b3f286dffef28348b6dc"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "base64 0.23.1",
  "chrono",
@@ -2053,7 +2054,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "suzaku"
-version = "3.2.0"
+version = "3.2.1"
 dependencies = [
  "arrow-json",
  "bytesize",
