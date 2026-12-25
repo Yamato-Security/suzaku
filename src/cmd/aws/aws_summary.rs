@@ -922,6 +922,77 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
+    // aws_summary のテスト
+    // -----------------------------------------------------------------------
+
+    /// Run the command on one event per address and return the values of `src_ips`, sorted.
+    fn summarized_src_ips(addresses: &[&str], geo_ip: Option<PathBuf>) -> Vec<String> {
+        let tmp = TempDir::new().unwrap();
+        let input = tmp.path().join("events.json");
+        let events: Vec<Value> = addresses
+            .iter()
+            .map(|address| {
+                serde_json::json!({
+                    "eventTime": "2024-01-01T00:00:00Z",
+                    "eventName": "ListBuckets",
+                    "eventSource": "s3.amazonaws.com",
+                    "sourceIPAddress": address,
+                    "userIdentity": {"arn": "arn:aws:iam::123:user/alice"},
+                })
+            })
+            .collect();
+        let events = serde_json::json!({ "Records": events });
+        std::fs::write(&input, events.to_string()).unwrap();
+
+        aws_summary(
+            &InputOption {
+                filepath: Some(input),
+                ..Default::default()
+            },
+            &tmp.path().join("result"),
+            true,
+            &false,
+            &false,
+            &geo_ip,
+            &[OutputFormat::Json],
+            false,
+        );
+
+        let content = std::fs::read_to_string(tmp.path().join("result.json")).unwrap();
+        let records: Value = serde_json::from_str(&content).unwrap();
+        records[0]["src_ips"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["value"].as_str().unwrap().to_string())
+            .sorted()
+            .collect()
+    }
+
+    /// A missing ASN must not suppress an available city and country, or vice versa.
+    #[test]
+    fn geoip_is_appended_to_source_ips_only_with_the_flag() {
+        let addresses = [
+            "1.0.0.1",
+            "81.2.69.142",
+            "89.160.20.112",
+            "cloudtrail.amazonaws.com",
+        ];
+
+        assert_eq!(
+            summarized_src_ips(&addresses, Some(PathBuf::from("test_files/mmdb"))),
+            [
+                "1.0.0.1 (Google Inc., -, -)",
+                "81.2.69.142 (-, London, United Kingdom)",
+                "89.160.20.112 (Bredband2 AB, Linköping, Sweden)",
+                // Not an IP address, so there is nothing to look up.
+                "cloudtrail.amazonaws.com",
+            ]
+        );
+        assert_eq!(summarized_src_ips(&addresses, None), addresses);
+    }
+
+    // -----------------------------------------------------------------------
     // CTSummary::add_event のテスト
     // -----------------------------------------------------------------------
 

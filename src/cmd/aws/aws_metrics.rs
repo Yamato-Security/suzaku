@@ -31,12 +31,8 @@ use sigma_rust::{Event, event_from_json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Value shown for an event that has no value for the requested field. CloudTrail routinely
-/// omits fields (`userIdentity.accessKeyId` is absent for console sessions, `errorCode` for
-/// successful calls), and those events are part of the picture: counting them under `-`
-/// keeps every field's total equal to the number of events scanned, so the percentages mean
-/// "share of all events" rather than "share of the events that happened to have this field".
-/// This matches how `aws-ct-summary` renders a missing field.
+/// Count missing fields in a blank row so they still contribute to the denominator.
+/// For example, a successful CloudTrail call usually omits `errorCode`.
 const NO_VALUE: &str = "";
 
 /// Prefix of AWS STS temporary access key IDs (as opposed to `AKIA` long-term keys).
@@ -109,10 +105,7 @@ impl Metrics {
         self.per_field.iter().all(|m| m.total == 0)
     }
 
-    /// Fields that no event had a value for, i.e. whose only tallied value is `-`. Almost always
-    /// a misspelled or mis-cased `-F` (CloudTrail's field is `sourceIPAddress`, not
-    /// `sourceIPaddress`), which would otherwise be indistinguishable from real data: counting
-    /// missing values as `-` means a typo produces a plausible-looking 100% `-` table.
+    /// Fields with no values in any event would otherwise produce a single blank row at 100%.
     fn fields_with_no_values(&self) -> Vec<&str> {
         self.fields
             .iter()
@@ -166,8 +159,8 @@ impl MetricRecord {
         }
     }
 
-    /// The three GeoIP cells, or `-` when this value could not be enriched. Only called for
-    /// the CSV and stdout outputs, which stay rectangular; JSON omits the fields entirely.
+    /// A skipped lookup leaves the three cells blank. A database miss returns `-`
+    /// only in the affected cell. DuckDB maps both forms to NULL.
     fn geo_cells(&self) -> [String; 3] {
         let cell = |v: &Option<String>| v.clone().unwrap_or_else(|| NO_VALUE.to_string());
         [
@@ -261,9 +254,7 @@ fn build_records(metrics: &Metrics, geo_search: Option<&mut GeoIPSearch>) -> Vec
                 (*count as f64 / data.total as f64) * 100.0
             };
             let (src_asn, src_city, src_country) = match geo_search.as_mut() {
-                // Only values that parse as an IP address are enriched. Anything else — an
-                // event name, or the `cloudtrail.amazonaws.com` that CloudTrail writes into
-                // sourceIPAddress for AWS-service calls — is reported as `-`.
+                // A service name such as cloudtrail.amazonaws.com leaves the GeoIP cells blank.
                 Some(geo) => match geo.convert(value.as_str()) {
                     Some(ip) => (
                         Some(geo.get_asn(ip)),
@@ -318,7 +309,7 @@ fn output_metrics(
 
     // The field is spelled correctly (`-F` is validated up front) but these logs do not carry
     // it — `errorCode` in an export with no failed calls, say. Worth saying out loud, because
-    // the resulting single `-` row at 100% otherwise reads like a real result.
+    // the resulting single blank row at 100% otherwise reads like a real result.
     for field in metrics.fields_with_no_values() {
         error_msg(
             no_color,
@@ -492,9 +483,7 @@ fn write_duckdb_metrics(
             record.first_seen.clone(),
             record.last_seen.clone(),
         ];
-        // Unenriched cells are the `-` placeholder here and `NULL` in the table: `geo_cells`
-        // already renders an absent value that way, whether it is absent because `-G` was not
-        // given or because the value is not an IP address.
+        // nullable() converts both skipped lookups and database misses to SQL NULL.
         row.extend(record.geo_cells());
         rows.push(row);
     }
@@ -602,6 +591,14 @@ mod tests {
         r#"{"eventTime":"2024-01-03T00:00:00Z","eventName":"DeleteTrail","sourceIPAddress":"1.1.1.1","awsRegion":"ap-northeast-1"}"#,
     ];
 
+    /// Full, ASN-only, city/country-only and non-IP cases in the bundled test databases.
+    const GEO_EVENTS: [&str; 4] = [
+        r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"89.160.20.112"}"#,
+        r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"1.0.0.1"}"#,
+        r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"81.2.69.142"}"#,
+        r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"cloudtrail.amazonaws.com"}"#,
+    ];
+
     #[test]
     fn metrics_rejects_a_collision_after_the_initial_check() {
         let dir = tempfile::tempdir().unwrap();
@@ -674,7 +671,7 @@ mod tests {
         assert_eq!(top.last_seen, "2024-01-03 00:00:00");
     }
 
-    // An event missing the field is counted as "-" so percentages stay a share of all events.
+    // Count blank values so percentages stay a share of all events.
     #[test]
     fn missing_field_is_counted_as_no_value() {
         let metrics = metrics_from(&["userIdentity.accessKeyId"], &EVENTS, true);
@@ -729,40 +726,42 @@ mod tests {
         // Small GeoLite2 test databases shipped under test_files/mmdb/.
         let mut geo = GeoIPSearch::new(Path::new("test_files/mmdb"))
             .expect("GeoLite2 test .mmdb files must be present under test_files/mmdb/");
-        let events = [
-            // 81.2.69.142 is one of the addresses the GeoLite2 test databases resolve.
-            r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"81.2.69.142"}"#,
-            r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"cloudtrail.amazonaws.com"}"#,
-        ];
-        let metrics = metrics_from(&["sourceIPAddress"], &events, true);
+        let metrics = metrics_from(&["sourceIPAddress"], &GEO_EVENTS, true);
         let records = build_records(&metrics, Some(&mut geo));
+        let geo_cells = |value: &str| {
+            let record = records.iter().find(|r| r.value == value).unwrap();
+            record.geo_cells()
+        };
 
-        let service = records
-            .iter()
-            .find(|r| r.value == "cloudtrail.amazonaws.com")
-            .unwrap();
-        assert_eq!(service.geo_cells(), [NO_VALUE, NO_VALUE, NO_VALUE]);
-
-        let enriched = records.iter().find(|r| r.value == "81.2.69.142").unwrap();
-        assert_eq!(enriched.src_city.as_deref(), Some("London"));
-        assert_eq!(enriched.src_country.as_deref(), Some("United Kingdom"));
+        assert_eq!(
+            geo_cells("89.160.20.112"),
+            ["Bredband2 AB", "Linköping", "Sweden"]
+        );
+        // A lookup that finds nothing gives "-". A value that is not an IP is never looked up.
+        assert_eq!(geo_cells("1.0.0.1"), ["Google Inc.", "-", "-"]);
+        assert_eq!(geo_cells("81.2.69.142"), ["-", "London", "United Kingdom"]);
+        assert_eq!(geo_cells("cloudtrail.amazonaws.com"), ["", "", ""]);
     }
 
     // Without -G the GeoIP columns are absent entirely (and omitted from JSON).
     #[test]
     fn no_geoip_columns_without_the_flag() {
-        let metrics = metrics_from(&["sourceIPAddress"], &EVENTS, true);
+        let metrics = metrics_from(&["sourceIPAddress"], &GEO_EVENTS, true);
         let records = build_records(&metrics, None);
-        assert!(records.iter().all(|r| r.src_asn.is_none()));
-        let json = serde_json::to_string(&records[0]).unwrap();
-        assert!(!json.contains("src_asn"), "{json}");
+        assert_eq!(records.len(), GEO_EVENTS.len());
+        for record in records {
+            let json = serde_json::to_value(record).unwrap();
+            for key in ["src_asn", "src_city", "src_country"] {
+                assert!(json.get(key).is_none(), "unexpected {key} in {json}");
+            }
+        }
     }
 
     #[test]
     fn csv_header_matches_the_geoip_setting() {
         assert_eq!(csv_header(false).len(), 6);
         assert_eq!(csv_header(true).len(), 9);
-        assert_eq!(csv_header(true)[8], "SrcCountry");
+        assert_eq!(csv_header(true)[6..], ["SrcASN", "SrcCity", "SrcCountry"]);
     }
 
     // -----------------------------------------------------------------------
@@ -919,11 +918,14 @@ mod tests {
     /// against every file. `suzaku_meta.geoip_enabled` is what says why they are NULL.
     #[test]
     fn duckdb_metrics_always_has_geo_columns() {
-        let (_tmp, conn) = duckdb_of(&["sourceIPAddress"], None);
-        assert_eq!(column_type(&conn, "SrcCountry").as_deref(), Some("VARCHAR"));
+        let (_tmp, conn) = duckdb_of_events(&["sourceIPAddress"], &GEO_EVENTS, None);
+        for column in ["SrcASN", "SrcCity", "SrcCountry"] {
+            assert_eq!(column_type(&conn, column).as_deref(), Some("VARCHAR"));
+        }
         let (enriched, geoip_enabled): (i64, bool) = conn
             .query_row(
-                "SELECT (SELECT count(*) FROM metrics WHERE SrcCountry IS NOT NULL),
+                "SELECT (SELECT count(*) FROM metrics WHERE SrcASN IS NOT NULL
+                         OR SrcCity IS NOT NULL OR SrcCountry IS NOT NULL),
                         (SELECT geoip_enabled FROM suzaku_meta)",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
@@ -934,33 +936,33 @@ mod tests {
 
         let mut geo = GeoIPSearch::new(Path::new("test_files/mmdb"))
             .expect("GeoLite2 test .mmdb files must be present under test_files/mmdb/");
-        let events = [
-            r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"81.2.69.142"}"#,
-            r#"{"eventTime":"2024-01-01T00:00:00Z","sourceIPAddress":"cloudtrail.amazonaws.com"}"#,
-        ];
-        let (_tmp, conn) = duckdb_of_events(&["sourceIPAddress"], &events, Some(&mut geo));
+        let (_tmp, conn) = duckdb_of_events(&["sourceIPAddress"], &GEO_EVENTS, Some(&mut geo));
         let geoip_enabled: bool = conn
             .query_row("SELECT geoip_enabled FROM suzaku_meta", [], |r| r.get(0))
             .unwrap();
         assert!(geoip_enabled);
 
-        let country: Option<String> = conn
-            .query_row(
-                "SELECT SrcCountry FROM metrics WHERE Value = '81.2.69.142'",
-                [],
-                |r| r.get(0),
+        let geo_columns = |value: &str| -> [Option<String>; 3] {
+            conn.query_row(
+                "SELECT SrcASN, SrcCity, SrcCountry FROM metrics WHERE Value = ?",
+                [value],
+                |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]),
             )
-            .unwrap();
-        assert_eq!(country.as_deref(), Some("United Kingdom"));
-        // A value that is not an IP could not be enriched: NULL, not a placeholder.
-        let unenriched: Option<String> = conn
-            .query_row(
-                "SELECT SrcCountry FROM metrics WHERE Value = 'cloudtrail.amazonaws.com'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(unenriched, None);
+            .unwrap()
+        };
+        let text = |value: &str| Some(value.to_string());
+        assert_eq!(
+            geo_columns("89.160.20.112"),
+            [text("Bredband2 AB"), text("Linköping"), text("Sweden")]
+        );
+        // What a database does not know is NULL, not a placeholder, and so is every column of a
+        // value that is not an IP.
+        assert_eq!(geo_columns("1.0.0.1"), [text("Google Inc."), None, None]);
+        assert_eq!(
+            geo_columns("81.2.69.142"),
+            [None, text("London"), text("United Kingdom")]
+        );
+        assert_eq!(geo_columns("cloudtrail.amazonaws.com"), [None, None, None]);
     }
 
     /// P1: the file states which command, version and coverage produced it.
