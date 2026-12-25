@@ -32,6 +32,15 @@ use chrono::Local;
 use duckdb::{Connection, params};
 use std::path::Path;
 
+/// DuckDB 2 defaults to its newest on-disk format. Use DuckDB 1.5's default
+/// for new files so analysts with 1.x clients can still open Suzaku exports.
+pub fn open_output(path: &Path) -> Result<Connection, String> {
+    duckdb::Config::default()
+        .with("storage_compatibility_version", "v0.10.2")
+        .and_then(|config| Connection::open_with_flags(path, config))
+        .map_err(|e| format!("Cannot write to output file {}: {e}", path.display()))
+}
+
 /// Open an existing database only for an explicit --clobber. DuckDB opens a
 /// path by name and can replace tables, so a check before building an aggregate
 /// export is insufficient. Close the new database and publish it exclusively.
@@ -412,6 +421,26 @@ mod tests {
 
     fn scalar(conn: &Connection, sql: &str) -> String {
         conn.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap()
+    }
+
+    #[test]
+    fn new_exports_keep_the_duckdb_1_x_storage_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("result.duckdb");
+        let conn = open_output(&path).unwrap();
+        conn.execute_batch("CREATE TABLE hits AS SELECT 1 AS id")
+            .unwrap();
+        drop(conn);
+
+        let reader = Connection::open(&path).unwrap();
+        assert_eq!(
+            scalar(
+                &reader,
+                "SELECT tags['storage_version'] FROM duckdb_databases()
+                 WHERE database_name = current_database()",
+            ),
+            "v1.0.0+"
+        );
     }
 
     #[test]

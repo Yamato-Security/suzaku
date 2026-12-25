@@ -15,9 +15,8 @@ use crate::core::color::SuzakuColor::{Cyan, Green, Orange, Red, White, Yellow};
 use crate::core::color::{SuzakuColor, rgb};
 use crate::core::util::p;
 use chrono::{DateTime, Utc};
-use comfy_table::modifiers::UTF8_ROUND_CORNERS;
 use comfy_table::presets::UTF8_FULL;
-use comfy_table::{Cell, Table, TableComponent};
+use comfy_table::{Cell, Table};
 use num_format::{Locale, ToFormattedString};
 use std::collections::{HashMap, HashSet};
 
@@ -204,6 +203,17 @@ fn print_summary_dates_with_hits(sum: &DetectionSummary, levels: &Vec<(&str, Suz
     println!();
 }
 
+fn summary_table() -> Table {
+    let mut style = UTF8_FULL.with_rounded_corners();
+    style.content_lines.junction = Some(' ');
+    style.row_separator.junction = style.row_separator.fill;
+    style.top_border.junction = style.top_border.fill;
+    style.bottom_border.junction = style.row_separator.fill;
+    let mut table = Table::new();
+    table.load_style(style);
+    table
+}
+
 fn print_summary_table(sum: &DetectionSummary, levels: &Vec<(&str, SuzakuColor)>) {
     let mut table_data = vec![];
     for (level, color) in levels {
@@ -223,12 +233,7 @@ fn print_summary_table(sum: &DetectionSummary, levels: &Vec<(&str, SuzakuColor)>
             table_data.push((*level, (color.rdg(false), data)));
         }
     }
-    let mut tb = Table::new();
-    tb.load_preset(UTF8_FULL)
-        .apply_modifier(UTF8_ROUND_CORNERS)
-        .set_style(TableComponent::VerticalLines, ' ');
-    let hlch = tb.style(TableComponent::HorizontalLines).unwrap();
-    let tbch = tb.style(TableComponent::TopBorder).unwrap();
+    let mut tb = summary_table();
     for chunk in table_data.chunks(2) {
         let heads = chunk
             .iter()
@@ -245,10 +250,7 @@ fn print_summary_table(sum: &DetectionSummary, levels: &Vec<(&str, SuzakuColor)>
                 Cell::new(msg).fg(rgb(color))
             })
             .collect::<Vec<_>>();
-        tb.add_row(heads)
-            .set_style(TableComponent::MiddleIntersections, hlch)
-            .set_style(TableComponent::TopBorderIntersections, tbch)
-            .set_style(TableComponent::BottomBorderIntersections, hlch);
+        tb.add_row(heads);
         tb.add_row(columns);
     }
     println!("{tb}");
@@ -283,13 +285,8 @@ pub fn print_detected_rule_authors(
     } else {
         authors_num / table_column_num + 1
     };
-    let mut tb = Table::new();
-    tb.load_preset(UTF8_FULL)
-        .apply_modifier(UTF8_ROUND_CORNERS)
-        .set_style(TableComponent::VerticalLines, ' ');
+    let mut tb = summary_table();
     let mut stored_by_column = vec![];
-    let hlch = tb.style(TableComponent::HorizontalLines).unwrap();
-    let tbch = tb.style(TableComponent::TopBorder).unwrap();
     for x in 0..table_column_num {
         let mut tmp = Vec::new();
         for y in 0..div {
@@ -311,10 +308,7 @@ pub fn print_detected_rule_authors(
         output.push(col_data.join("\n"));
     }
     if !output.is_empty() {
-        tb.add_row(output)
-            .set_style(TableComponent::MiddleIntersections, hlch)
-            .set_style(TableComponent::TopBorderIntersections, tbch)
-            .set_style(TableComponent::BottomBorderIntersections, hlch);
+        tb.add_row(output);
     }
     p(Green.rdg(no_color), "Rule Authors:", true);
     p(None, &format!("{tb}"), true);

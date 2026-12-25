@@ -284,8 +284,7 @@ impl DuckDbSink {
             _ => None,
         };
 
-        let conn = Connection::open(path)
-            .map_err(|e| format!("Cannot write to output file {}: {e}", path.display()))?;
+        let conn = duckdb_out::open_output(path)?;
         let cols_ddl = columns
             .iter()
             .map(|c| format!("{} VARCHAR", quote_ident(c)))

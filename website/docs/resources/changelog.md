@@ -3,7 +3,7 @@
 !!! info
     This page mirrors the project [`CHANGELOG.md`](https://github.com/Yamato-Security/suzaku/blob/main/CHANGELOG.md). See the [Releases page](https://github.com/Yamato-Security/suzaku/releases) for downloads.
 
-## Unreleased
+## 3.2.0 [2026/12/25] - Christmas Release
 
 **Bug Fixes:**
 
@@ -15,6 +15,12 @@
 - An unreadable single input (`-f`) now exits with status 1. Invalid search filters and regular expressions also fail before opening the output, so these errors preserve previous results even with `--clobber`. Directory scans still skip individual unreadable files. (#210) (@YamatoSecurity)
 - `aws-ct-metrics` and `aws-ct-summary` now exit with status 1 if another process creates the requested output during the scan and `--clobber` is off. (#210) (@YamatoSecurity)
 - A `--time-offset` that reaches back more than about 262,000 years, such as `300000y`, made Suzaku panic. It now keeps every event. (#210) (@YamatoSecurity)
+
+**Other:**
+
+- The macOS and Linux binaries now retain their executable permissions when extracted from the release ZIP archives. The combined archive includes one complete checkout of the rules. (#209) (@YamatoSecurity)
+- Added regression tests for GeoIP enrichment in `aws-ct-metrics` and `aws-ct-summary`. (#211) (@and910805) (@YamatoSecurity)
+- Updated the bundled DuckDB engine to 2.0.1. New exports keep the previous storage format so DuckDB 1.x clients can still open them. Aligned Arrow and Parquet on 60.2.0 and refreshed the other Rust dependencies. (@YamatoSecurity)
 
 ## 3.1.1 [2026/12/12] - Winter Release
 
