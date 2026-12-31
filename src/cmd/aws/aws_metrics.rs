@@ -11,7 +11,9 @@
 // PARTICULAR PURPOSE, QUIET ENJOYMENT, OR NON-INFRINGEMENT. See the RPL for specific language
 // governing rights and limitations under the RPL.
 
-use crate::core::duckdb_out::{self, SuzakuMeta, nullable, quote_ident, timestamp_expr};
+use crate::core::duckdb_out::{
+    self, SuzakuMeta, geo_nullable, nullable, quote_ident, timestamp_expr,
+};
 use crate::core::errorlog::{log_error, log_warn};
 use crate::core::log_source::LogSource;
 use crate::core::scan::{process_events_from_dir, read_input_file};
@@ -513,7 +515,7 @@ fn write_duckdb_metrics(
     ];
     for column in duckdb_out::GEO_COLUMNS {
         ddl.push_str(&format!(",\n         {column} VARCHAR"));
-        columns.push((column, text(column)));
+        columns.push((column, geo_nullable(&quote_ident(column))));
     }
     duckdb_out::stage_and_type(&conn, "metrics", &ddl, &columns, &rows)?;
 
