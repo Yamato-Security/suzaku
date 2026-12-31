@@ -15,7 +15,7 @@ use crate::core::color::SuzakuColor;
 use crate::core::color::SuzakuColor::{Green, Orange, Red, White, Yellow};
 use crate::core::duckdb_out::{
     self, GEO_COLUMN_COMMENT, GEO_COLUMNS, LEVEL_TYPE, MULTI_VALUE_SEPARATOR, SuzakuMeta,
-    list_expr, nullable, quote_ident, timestamp_expr,
+    geo_nullable, list_expr, nullable, quote_ident, timestamp_expr,
 };
 use crate::core::errorlog::log_error;
 use crate::core::util::{get_json_writer, get_writer, p, sanitize_csv_field};
@@ -379,6 +379,7 @@ impl DuckDbSink {
             // writers never see that, but an unexpected spelling should not become a silent NULL.
             "Level" => format!("TRY_CAST(lower({}) AS {LEVEL_TYPE})", nullable(&quoted)),
             c if TAG_COLUMNS.contains(&c) => list_expr(&quoted),
+            c if GEO_COLUMNS.contains(&c) => geo_nullable(&quoted),
             _ => nullable(&quoted),
         };
         format!("{expr} AS {quoted}")
@@ -2725,6 +2726,42 @@ mod tests {
         assert_eq!(city, "London");
         assert_eq!(country, "United Kingdom");
         assert_eq!(user, "alice");
+    }
+
+    /// #185: `get_asn` returns the prose sentinels "Private"/"Local" for non-routable
+    /// addresses while `get_city`/`get_country` return `-`. In DuckDB all three must agree:
+    /// not enriched is NULL, so `IS NULL` counts private/loopback rows too and `Private`
+    /// never appears as a top ASN. (CSV/stdout keep the prose; only the typed output changes.)
+    #[test]
+    fn duckdb_sink_nulls_private_and_local_asn_sentinels() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.duckdb");
+        let keys = profile_keys_with_src_ip(true);
+        let row = |ip: &str, asn: &str| {
+            vec![
+                "2024-01-01 00:00:00".to_string(),
+                ip.to_string(),
+                asn.to_string(),
+                "-".to_string(),
+                "-".to_string(),
+                "alice".to_string(),
+                "-".to_string(),
+            ]
+        };
+        let conn = finalized_sink(
+            &path,
+            &keys,
+            &[row("10.0.0.5", "Private"), row("127.0.0.1", "Local")],
+        );
+        let nulls: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM timeline
+                 WHERE SrcASN IS NULL AND SrcCity IS NULL AND SrcCountry IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(nulls, 2, "Private/Local ASN sentinels must become NULL");
     }
 
     /// The geo columns describe `SrcIP`, so a profile without one gets nothing to describe.

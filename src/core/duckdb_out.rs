@@ -113,7 +113,8 @@ pub const GEO_COLUMNS: [&str; 3] = ["SrcASN", "SrcCity", "SrcCountry"];
 /// first place, resolved by pointing at the flag in `suzaku_meta` rather than by dropping the
 /// column.
 pub const GEO_COLUMN_COMMENT: &str = "MaxMind GeoIP enrichment of the source IP. NULL when -G/--geo-ip was not used \
-     (see suzaku_meta.geoip_enabled) or when the value is not a parseable IP address.";
+     (see suzaku_meta.geoip_enabled), when the value is not a parseable IP address, or when the \
+     address is private or loopback and so cannot be geolocated.";
 
 /// Quote an identifier for use in generated SQL. Column names come from the output profile YAML,
 /// so they are not statically known and must be escaped rather than trusted.
@@ -134,6 +135,19 @@ pub fn quote_literal(value: &str) -> String {
 /// BI filter already understand.
 pub fn nullable(expr: &str) -> String {
     format!("nullif(nullif({expr}, '-'), '')")
+}
+
+/// SQL mapping a GeoIP cell onto `NULL` when it carries no enrichment.
+///
+/// [`nullable`] plus the two prose sentinels `get_asn` returns for non-routable addresses
+/// ("Private"/"Local"), which `get_city`/`get_country` render as `-` instead. Without this the
+/// three geo columns disagree in DuckDB: `SrcCountry IS NULL` counts a private row as
+/// un-enriched while `SrcASN` holds the text `Private`, so `IS NULL` under-counts and
+/// `GROUP BY SrcASN` lists `Private` as a top autonomous system (issue #185). The text writers
+/// keep the prose, where it helps a human reader; only the typed output normalises it. A caller
+/// who wants "was this internal?" can ask `SrcIP` directly.
+pub fn geo_nullable(expr: &str) -> String {
+    format!("nullif(nullif({}, 'Private'), 'Local')", nullable(expr))
 }
 
 /// SQL casting Suzaku's rendered timestamp text to a real `TIMESTAMP`.
