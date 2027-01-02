@@ -43,20 +43,9 @@ pub fn start_update_rules(no_color: bool) {
         }
     }
 
-    let split_now_version = &now_version
-        .replace("-dev", "")
-        .replace("v", "")
-        .split('.')
-        .filter_map(|x| x.parse().ok())
-        .collect::<Vec<i8>>();
-    let split_latest_version = &latest_version_data
-        .as_ref()
-        .unwrap_or(now_version)
-        .replace('"', "")
-        .replace("v", "")
-        .split('.')
-        .filter_map(|x| x.parse().ok())
-        .collect::<Vec<i8>>();
+    let split_now_version = &parse_version_components(now_version);
+    let split_latest_version =
+        &parse_version_components(latest_version_data.as_ref().unwrap_or(now_version));
     if split_latest_version > split_now_version {
         p(
             Orange.rdg(no_color),
@@ -73,6 +62,17 @@ pub fn start_update_rules(no_color: bool) {
         );
     }
     println!();
+}
+
+/// Parse a version string such as `v3.2.1` into numeric components for comparison.
+fn parse_version_components(version: &str) -> Vec<u32> {
+    version
+        .replace('"', "")
+        .replace("-dev", "")
+        .replace('v', "")
+        .split('.')
+        .filter_map(|x| x.parse::<u32>().ok())
+        .collect()
 }
 
 /// get latest suzaku version number.
@@ -150,11 +150,34 @@ pub fn update_rules(no_color: bool) -> Result<String, git2::Error> {
 
 /// hard reset in main branch
 fn _repo_main_reset_hard(input_repo: &Repository) -> Result<(), git2::Error> {
-    let branch = input_repo
-        .find_branch("main", git2::BranchType::Local)
-        .unwrap();
-    let local_head = branch.get().target().unwrap();
-    let object = input_repo.find_object(local_head, None).unwrap();
+    // A hard reset silently discards uncommitted edits to tracked rule
+    // files. Refuse instead so local rule changes are never lost without
+    // the user deciding what to do with them. Untracked files survive a
+    // hard reset, so they do not block the update.
+    let dirty = git2::Status::INDEX_NEW
+        | git2::Status::INDEX_MODIFIED
+        | git2::Status::INDEX_DELETED
+        | git2::Status::INDEX_RENAMED
+        | git2::Status::INDEX_TYPECHANGE
+        | git2::Status::WT_MODIFIED
+        | git2::Status::WT_DELETED
+        | git2::Status::WT_RENAMED
+        | git2::Status::WT_TYPECHANGE;
+    if input_repo
+        .statuses(None)?
+        .iter()
+        .any(|entry| entry.status().intersects(dirty))
+    {
+        return Err(git2::Error::from_str(
+            "Refusing to update rules: the rules folder has uncommitted local changes. \
+             Commit, stash, or discard them first, then run update-rules again.",
+        ));
+    }
+    let branch = input_repo.find_branch("main", git2::BranchType::Local)?;
+    let local_head = branch.get().target().ok_or_else(|| {
+        git2::Error::from_str("The rules repository main branch has no commit yet")
+    })?;
+    let object = input_repo.find_object(local_head, None)?;
     match input_repo.reset(&object, git2::ResetType::Hard, None) {
         Ok(()) => Ok(()),
         _ => Err(git2::Error::from_str("Failed reset main branch in rules")),
@@ -271,5 +294,75 @@ fn print_diff_modified_rule_dates(
             true,
         );
         Ok("You currently have the latest rules.".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn init_repo_with_commit(branch_name: &str) -> (tempfile::TempDir, Repository) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        {
+            let mut config = repo.config().unwrap();
+            config.set_str("user.name", "Test").unwrap();
+            config.set_str("user.email", "test@example.com").unwrap();
+        }
+        fs::write(dir.path().join("rule.yml"), "title: original\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("rule.yml")).unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        {
+            let tree = repo.find_tree(tree_id).unwrap();
+            let sig = repo.signature().unwrap();
+            repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
+                .unwrap();
+        }
+        // Normalise the initial branch name regardless of local git config.
+        let current = {
+            let head = repo.head().unwrap();
+            head.shorthand().unwrap().to_string()
+        };
+        if current != branch_name {
+            {
+                let mut branch = repo.find_branch(&current, git2::BranchType::Local).unwrap();
+                branch.rename(branch_name, true).unwrap();
+            }
+            repo.set_head(&format!("refs/heads/{branch_name}")).unwrap();
+        }
+        drop(index);
+        (dir, repo)
+    }
+
+    #[test]
+    fn reset_hard_refuses_to_discard_uncommitted_rule_edits() {
+        let (dir, repo) = init_repo_with_commit("main");
+        fs::write(dir.path().join("rule.yml"), "title: local edit\n").unwrap();
+
+        let result = _repo_main_reset_hard(&repo);
+
+        assert!(result.is_err(), "dirty tree must be refused, not reset");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("rule.yml")).unwrap(),
+            "title: local edit\n",
+            "uncommitted edit must be preserved verbatim"
+        );
+    }
+
+    #[test]
+    fn reset_hard_without_main_branch_errors_instead_of_panicking() {
+        let (_dir, repo) = init_repo_with_commit("trunk");
+
+        let result = _repo_main_reset_hard(&repo);
+
+        assert!(result.is_err(), "missing main branch must be an error");
+    }
+
+    #[test]
+    fn parse_version_components_keeps_components_above_127() {
+        assert_eq!(parse_version_components("v3.200.5"), vec![3, 200, 5]);
+        assert_eq!(parse_version_components("\"v3.2.1\""), vec![3, 2, 1]);
     }
 }
